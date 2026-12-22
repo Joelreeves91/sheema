@@ -1,0 +1,1468 @@
+<!DOCTYPE html>
+<!--
+  ╔══════════════════════════════════════════════════════════════╗
+  ║  RUNNING PLAN TEMPLATE - ALL DISTANCES                      ║
+  ║  All CSS and JS is from the reference implementation.       ║
+  ║  When building a new plan, copy this file and replace       ║
+  ║  every section marked:  ← ATHLETE DATA                     ║
+  ╚══════════════════════════════════════════════════════════════╝
+
+  SECTIONS TO REPLACE (search for ← ATHLETE DATA):
+  1.  <title>         - athlete name and race
+  2.  HEADER          - block label, athlete name, race title, meta line
+  3.  COUNTDOWN       - race datetime string in JS at bottom
+  4.  GOALS ROW       - Goal A, Goal B, Race Pace values
+  5.  PHASE CHIPS     - "Wk X–X" label ranges only (keep class names)
+  6.  PACES PANEL     - state-box pace text, paces-intro, pace-cards,
+                        threshold table rows, zone rows
+  7.  STRENGTH PANEL  - str-intro text, exercise-card content
+  8.  NOTES PANEL     - all four sub-sections
+  9.  FIREBASE ID     - PLAN_ID default string
+  10. PLAN_DATA        - full week/day/session array
+  11. VOL_DATA         - weekly km + phase array
+  12. maxKm            - actual peak week km value
+  13. DATES array      - ISO date ranges for markCurrentWeek()
+  14. EA_PACES         - threshold tier paces T1–T4 and marathon pace
+
+  NEVER CHANGE (marked "do not change"):
+  - All CSS in <style>
+  - TYPE_META object
+  - STEP_KIND object
+  - All rendering functions
+  - All drag/drop handlers
+  - Tab/Strength/Notes switchers
+  - saveState / boot / Firebase init
+  - Edit / Add session feature IIFE (only replace EA_PACES values)
+-->
+<html lang="en-GB">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sheema · Lake Garda Marathon 2027</title>
+
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#0d1117">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Lake Garda">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;900&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<!-- Run detail: map + charts. Bundled locally in /vendor/ (not from a CDN) so the plan never depends on external hosts loading. Only used when Strava is connected; harmless if the athlete never sets it up. -->
+<link rel="stylesheet" href="/vendor/leaflet.css">
+<script src="/vendor/leaflet.js"></script>
+<script src="/vendor/chart.umd.js"></script>
+<style>
+/* ── DO NOT CHANGE ANY CSS ── */
+*{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg:#0d1117;--card:#161b22;--card2:#1c2128;--text:#e6edf3;--dim:#7d8590;--border:#30363d;
+  --base:#3fb950;--threshold-col:#f0883e;--specific:#e3b341;--taper:#bc8cff;
+  --race-col:#f85149;--easy-col:#58a6ff;--quality-col:#f0883e;--longrun-col:#8b5cf6;--strength-col:#3fb950;
+  --font:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
+  --display:'Barlow Condensed',sans-serif;--body:'Barlow',sans-serif;
+}
+body{background:var(--bg);color:var(--text);font-family:var(--font);font-size:15px;line-height:1.5;min-height:100vh;-webkit-font-smoothing:antialiased;padding-bottom:48px}
+.app-header{padding:18px 16px 0;max-width:680px;margin:0 auto}
+.block-label{font-size:0.7rem;font-weight:600;letter-spacing:0.1em;text-transform:uppercase;color:var(--dim);margin-bottom:2px}
+.block-title{font-size:1.7rem;font-weight:900;letter-spacing:-0.01em;font-family:var(--display)}
+.athlete-name{font-size:0.9rem;color:var(--specific);font-weight:700;margin-bottom:2px;font-family:var(--display);letter-spacing:0.04em}
+.athlete-meta{font-size:0.78rem;color:var(--dim);margin-bottom:14px}
+.athlete-meta span{margin-right:10px}
+.goals-row{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:14px}
+.goal-card{background:var(--card);border-radius:10px;padding:10px 12px;text-align:center}
+.goal-label{font-size:0.68rem;color:var(--dim);text-transform:uppercase;letter-spacing:0.05em;margin-bottom:4px}
+.goal-a{font-size:1.5rem;font-weight:900;color:var(--base);font-family:var(--display)}
+.goal-b{font-size:1.5rem;font-weight:900;color:var(--specific);font-family:var(--display)}
+.goal-pace{font-size:1.5rem;font-weight:900;color:var(--quality-col);font-family:var(--display)}
+.chart-label{font-size:0.72rem;color:var(--dim);margin-bottom:8px}
+.vol-chart{display:flex;align-items:flex-end;gap:3px;height:52px;padding:0 0 20px;margin-bottom:4px}
+.vol-bar-wrap{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;position:relative;cursor:pointer}
+.vol-bar{width:100%;border-radius:3px 3px 0 0;min-height:4px}
+.vol-bar-wrap:hover .vol-bar{filter:brightness(1.3)}
+.vol-bar-wrap:active .vol-bar{filter:brightness(1.6)}
+.vol-wk-label{position:absolute;bottom:-18px;font-size:0.6rem;color:var(--dim);white-space:nowrap}
+.tab-bar{position:sticky;top:0;z-index:100;background:var(--card);border-bottom:1px solid var(--border);width:100%}
+.tab-inner{display:flex;max-width:680px;margin:0 auto}
+.tab-btn{flex:1;padding:12px 8px;font-size:0.82rem;font-weight:600;color:var(--dim);background:none;border:none;border-bottom:2px solid transparent;cursor:pointer;font-family:var(--font);transition:color 0.15s,border-color 0.15s}
+.tab-btn.active{color:var(--text);border-bottom-color:var(--base)}
+.panel{display:none;max-width:680px;margin:0 auto;padding:16px}
+.panel.active{display:block}
+.phase-chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
+.phase-chip{padding:5px 12px;border-radius:20px;font-size:0.74rem;font-weight:600;cursor:pointer;border:1.5px solid transparent;background:transparent;font-family:var(--font);transition:all 0.15s;color:var(--dim)}
+.phase-chip.base{border-color:var(--base);color:var(--base)}
+.phase-chip.threshold-ph{border-color:var(--threshold-col);color:var(--threshold-col)}
+.phase-chip.specific{border-color:var(--specific);color:var(--specific)}
+.phase-chip.taper{border-color:var(--taper);color:var(--taper)}
+.phase-chip.base.active{background:var(--base);color:#0d1117}
+.phase-chip.threshold-ph.active{background:var(--threshold-col);color:#0d1117}
+.phase-chip.specific.active{background:var(--specific);color:#0d1117}
+.phase-chip.taper.active{background:var(--taper);color:#0d1117}
+.week-card{background:var(--card);border-radius:10px;margin-bottom:8px;overflow:hidden;border-left:3px solid var(--border);position:relative}
+.week-card.phase-base{border-left-color:var(--base)}
+.week-card.phase-deload-base{border-left-color:var(--base);opacity:0.78}
+.week-card.phase-threshold-ph{border-left-color:var(--threshold-col)}
+.week-card.phase-deload-threshold{border-left-color:var(--threshold-col);opacity:0.78}
+.week-card.phase-specific{border-left-color:var(--specific)}
+.week-card.phase-taper{border-left-color:var(--taper)}
+.week-card.phase-race-wk{border-left-color:var(--race-col)}
+.week-card.current-week{outline:1.5px solid var(--quality-col);outline-offset:-1px;opacity:1!important}
+.week-bg-num{position:absolute;right:-8px;top:-18px;font-family:var(--display);font-size:5.5rem;font-weight:900;color:rgba(255,255,255,0.028);line-height:1;pointer-events:none;user-select:none;letter-spacing:-0.04em;z-index:0}
+.week-header{display:flex;justify-content:space-between;align-items:center;padding:12px 14px;cursor:pointer;user-select:none;position:relative;z-index:1;flex-wrap:wrap}
+.week-header:hover{background:rgba(255,255,255,0.02)}
+.wk-prog-wrap{width:100%;padding:0 0 10px}
+.wk-prog-labels{display:flex;justify-content:space-between;margin-bottom:5px}
+.wk-prog-done{font-size:0.63rem;font-weight:700;letter-spacing:0.03em;color:var(--dim);transition:color 0.3s}
+.wk-prog-total{font-size:0.63rem;color:var(--dim)}
+.wk-prog-track{height:3px;background:var(--border);border-radius:2px;overflow:hidden}
+.wk-prog-fill{height:100%;border-radius:2px;width:0;transition:width 0.55s cubic-bezier(0.34,1.2,0.64,1),background-color 0.3s}
+.wk-prog-fill.pr-red{background:var(--race-col)}
+.wk-prog-fill.pr-amber{background:var(--specific)}
+.wk-prog-fill.pr-green{background:var(--base)}
+.week-h-left{flex:1}
+.week-num-row{font-size:0.82rem;font-weight:700;display:flex;align-items:center;gap:8px;margin-bottom:2px;flex-wrap:wrap}
+.week-dates{font-size:0.72rem;color:var(--dim);font-weight:400}
+.week-desc{font-size:0.8rem;color:var(--dim)}
+.week-h-right{display:flex;align-items:center;gap:10px;flex-shrink:0}
+.week-km-big{font-size:1.4rem;font-weight:900;line-height:1;font-family:var(--display)}
+.week-km-lbl{font-size:0.65rem;color:var(--dim)}
+.week-chevron{color:var(--dim);font-size:0.7rem;transition:transform 0.2s}
+.week-card.open .week-chevron{transform:rotate(180deg)}
+.wtag{font-size:0.62rem;font-weight:700;padding:2px 7px;border-radius:10px;text-transform:uppercase;letter-spacing:0.04em}
+.wtag-deload{background:rgba(63,185,80,0.12);color:var(--base)}
+.wtag-deload-t{background:rgba(240,136,62,0.12);color:var(--threshold-col)}
+.wtag-peak{background:rgba(227,179,65,0.15);color:var(--specific)}
+.wtag-brace{background:rgba(248,81,73,0.12);color:var(--race-col)}
+.wtag-race{background:var(--race-col);color:#fff}
+.wtag-bridge{background:rgba(88,166,255,0.12);color:var(--easy-col)}
+.week-body{padding:0 0 8px;position:relative;z-index:1}
+.day-row{display:flex;align-items:flex-start;border-top:1px solid var(--border);min-height:54px;padding:5px 0;overflow:hidden}
+.day-label{width:44px;flex-shrink:0;padding:6px 0 0 14px;font-size:0.72rem;font-weight:700;color:var(--dim);text-transform:uppercase;letter-spacing:0.06em}
+.session-slot{flex:1;padding:4px 10px 4px 0;display:flex;flex-direction:row;gap:5px;flex-wrap:wrap;min-height:46px;align-items:stretch;position:relative}
+.session-slot.rest-slot{margin:4px 10px 4px 0;min-height:42px;display:flex;align-items:center}
+.rest-indicator{display:flex;align-items:center;gap:10px;padding:9px 12px;background:var(--card2);border-radius:8px;border-left:3px solid var(--border);flex:1;opacity:0.55;pointer-events:none;user-select:none}
+.rest-dot{width:10px;height:10px;border-radius:50%;background:var(--dim);flex-shrink:0}
+.rest-label{font-size:0.88rem;font-weight:600;color:var(--dim)}
+.session-slot.drag-over-swap{border-left:3px solid var(--quality-col)!important;border-radius:4px;background:rgba(240,136,62,0.06)}
+.session-slot.drag-over-stack{border-right:3px solid var(--base)!important;border-radius:4px;background:rgba(63,185,80,0.06)}
+.drop-hint{position:absolute;top:50%;transform:translateY(-50%);font-size:0.68rem;font-weight:700;pointer-events:none;opacity:0;transition:opacity 0.15s;text-transform:uppercase;letter-spacing:0.05em}
+.drop-hint.swap{left:8px;color:var(--quality-col)}
+.drop-hint.stack{right:8px;color:var(--base)}
+.session-slot.drag-over-swap .drop-hint.swap{opacity:1}
+.session-slot.drag-over-stack .drop-hint.stack{opacity:1}
+.session-card{flex:1;min-width:0;max-width:100%;background:var(--card2);border-radius:8px;padding:9px 12px;display:flex;align-items:center;gap:10px;cursor:pointer;transition:background 0.15s;touch-action:none;user-select:none;border-left:3px solid var(--border)}
+.session-card:hover{background:#242c38}
+.session-card.type-easy{border-left-color:var(--easy-col)}
+.session-card.type-quality{border-left-color:var(--quality-col)}
+.session-card.type-long{border-left-color:var(--longrun-col)}
+.session-card.type-strength{border-left-color:var(--strength-col)}
+.session-card.type-rest{border-left-color:var(--border);opacity:0.6}
+.session-card.type-race{border-left-color:var(--race-col);background:rgba(248,81,73,0.05)}
+.session-card.dragging{opacity:0.35;transform:scale(0.97)}
+.sc-badge{width:26px;height:26px;border-radius:6px;display:flex;align-items:center;justify-content:center;font-family:var(--display);font-size:0.6rem;font-weight:900;letter-spacing:0.01em;flex-shrink:0}
+.type-easy .sc-badge{background:rgba(88,166,255,0.12);color:var(--easy-col)}
+.type-quality .sc-badge{background:rgba(240,136,62,0.12);color:var(--quality-col)}
+.type-long .sc-badge{background:rgba(139,92,246,0.12);color:var(--longrun-col)}
+.type-strength .sc-badge{background:rgba(63,185,80,0.12);color:var(--strength-col)}
+.type-rest .sc-badge{background:rgba(48,54,61,0.6);color:var(--dim)}
+.type-race .sc-badge{background:rgba(248,81,73,0.12);color:var(--race-col)}
+.sc-info{flex:1;min-width:0}
+.sc-title{font-size:0.88rem;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sc-sub{font-size:0.74rem;color:var(--dim);margin-top:1px}
+.completion-btn{width:26px;height:26px;border-radius:50%;border:1.5px solid var(--border);background:transparent;display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;transition:all 0.18s;font-size:0.72rem;color:transparent;font-family:var(--font);padding:0;line-height:1}
+.completion-btn.done{border-color:var(--base);background:rgba(63,185,80,0.15);color:var(--base)}
+.completion-btn.skipped{border-color:var(--dim);background:rgba(125,133,144,0.1);color:var(--dim)}
+.session-card.is-done{opacity:0.58}
+.session-card.is-done .sc-title{text-decoration:line-through;text-decoration-color:rgba(63,185,80,0.5)}
+.session-card.is-skipped{opacity:0.35}
+.week-compl{font-size:0.68rem;font-weight:600;color:var(--dim);white-space:nowrap;line-height:1;text-align:right}
+.week-compl.all-done{color:var(--base)}
+.sheet-overlay{position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:200;opacity:0;pointer-events:none;transition:opacity 0.25s}
+.sheet-overlay.visible{opacity:1;pointer-events:all}
+.bottom-sheet{position:fixed;bottom:0;left:0;right:0;background:var(--card);border-radius:20px 20px 0 0;z-index:201;transform:translateY(100%);transition:transform 0.3s cubic-bezier(0.32,0.72,0,1);max-height:85vh;overflow-y:auto;max-width:680px;margin:0 auto}
+.bottom-sheet.visible{transform:translateY(0)}
+.sheet-handle{width:40px;height:4px;background:var(--border);border-radius:2px;margin:12px auto 0}
+.sheet-head{padding:16px 20px 12px;border-bottom:1px solid var(--border)}
+.sheet-type-badge{display:inline-flex;align-items:center;gap:6px;font-size:0.72rem;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;margin-bottom:8px}
+.sheet-dot{width:8px;height:8px;border-radius:50%}
+.sheet-title{font-size:1.35rem;font-weight:900;margin-bottom:4px;font-family:var(--display)}
+.sheet-meta{font-size:0.82rem;color:var(--dim)}
+.sheet-body{padding:16px 20px}
+.step-item{display:flex;gap:12px;margin-bottom:12px;align-items:flex-start}
+.step-bar{width:3px;border-radius:2px;flex-shrink:0;margin-top:4px;align-self:stretch;min-height:20px}
+.step-bar.w,.step-bar.c,.step-bar.r{background:var(--easy-col)}
+.step-bar.s{background:var(--quality-col)}
+.step-bar.e{background:var(--strength-col)}
+.step-bar.n{background:var(--border)}
+.step-kind{font-size:0.68rem;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--dim);min-width:52px;padding-top:3px}
+.step-kind.w,.step-kind.c,.step-kind.r{color:var(--easy-col)}
+.step-kind.s{color:var(--quality-col)}
+.step-kind.e{color:var(--strength-col)}
+.step-text{font-size:0.86rem;line-height:1.45;flex:1}
+.sheet-note{background:rgba(88,166,255,0.06);border:1px solid rgba(88,166,255,0.15);border-left:3px solid var(--easy-col);border-radius:8px;padding:10px 12px;margin-top:4px;font-size:0.82rem;color:var(--dim);line-height:1.5}
+.sheet-close{width:100%;padding:14px;background:rgba(255,255,255,0.04);border:none;color:var(--text);font-size:0.88rem;font-weight:600;font-family:var(--font);cursor:pointer;border-top:1px solid var(--border)}
+.state-box{background:rgba(88,166,255,0.06);border:1px solid rgba(88,166,255,0.2);border-left:3px solid var(--easy-col);border-radius:10px;padding:13px 14px;margin-bottom:14px;font-size:0.87rem;line-height:1.55}
+.state-box strong{color:var(--easy-col)}
+.paces-intro{background:var(--card);border-radius:10px;padding:14px;margin-bottom:12px;font-size:0.87rem;line-height:1.55;color:var(--dim)}
+.paces-intro strong{color:var(--text)}
+.pace-cards{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:16px}
+.pace-card{background:var(--card);border-radius:10px;padding:12px 14px}
+.pace-name{font-size:0.72rem;color:var(--dim);text-transform:uppercase;letter-spacing:0.05em;margin-bottom:4px}
+.pace-val{font-size:1.1rem;font-weight:900;font-family:var(--display);letter-spacing:0.02em;margin-bottom:4px}
+.pace-sub{font-size:0.74rem;color:var(--dim)}
+.pace-val.vc-easy{color:var(--easy-col)}.pace-val.vc-mp{color:var(--quality-col)}.pace-val.vc-thr{color:var(--threshold-col)}.pace-val.vc-long{color:var(--longrun-col)}.pace-val.vc-dim{color:var(--dim)}.pace-val.vc-spec{color:var(--specific)}
+.prog-title{font-size:0.76rem;font-weight:600;color:var(--dim);text-transform:uppercase;letter-spacing:0.06em;margin:14px 0 8px}
+.n-table{width:100%;border-collapse:collapse;font-size:0.82rem;margin:8px 0}
+.n-table th{text-align:left;padding:6px 8px;color:var(--dim);font-size:0.7rem;text-transform:uppercase;letter-spacing:0.05em;border-bottom:1px solid var(--border);font-weight:500}
+.n-table td{padding:7px 8px;border-bottom:1px solid rgba(48,54,61,0.5);color:var(--dim)}
+.n-table td strong{color:var(--text)}
+.n-table tr:last-child td{border-bottom:none}
+.n-table .mono{font-family:ui-monospace,monospace;font-size:0.8rem}
+.zones-title{font-size:0.76rem;font-weight:600;color:var(--dim);text-transform:uppercase;letter-spacing:0.06em;margin:18px 0 8px}
+.zone-rows{background:var(--card);border-radius:10px;overflow:hidden}
+.zone-row{display:grid;grid-template-columns:44px 1fr auto;gap:10px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--border)}
+.zone-row:last-child{border-bottom:none}
+.zone-num{min-width:24px;height:24px;padding:0 7px;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:0.68rem;font-weight:700;flex-shrink:0}
+.zR .zone-num{background:rgba(48,54,61,0.5);color:var(--dim)}
+.z1 .zone-num{background:rgba(88,166,255,0.12);color:var(--easy-col)}
+.z2 .zone-num{background:rgba(240,136,62,0.12);color:var(--threshold-col)}
+.z3 .zone-num{background:rgba(227,179,65,0.12);color:var(--specific)}
+.z4 .zone-num{background:rgba(248,81,73,0.15);color:var(--race-col)}
+.z5 .zone-num{background:rgba(188,140,255,0.12);color:var(--taper)}
+.zone-name-text{font-size:0.85rem;font-weight:500}
+.zone-sub-text{font-size:0.74rem;color:var(--dim);margin-top:1px}
+.zone-bpm{font-family:ui-monospace,monospace;font-size:0.82rem;color:var(--text);font-weight:600;text-align:right}
+.str-tabs{display:flex;gap:6px;margin-bottom:14px}
+.str-tab{padding:7px 16px;border-radius:20px;font-size:0.78rem;font-weight:600;cursor:pointer;border:1.5px solid var(--border);background:transparent;color:var(--dim);font-family:var(--font);transition:all 0.15s}
+.str-tab.active-a{border-color:var(--strength-col);color:var(--strength-col);background:rgba(63,185,80,0.08)}
+.str-tab.active-b{border-color:var(--easy-col);color:var(--easy-col);background:rgba(88,166,255,0.08)}
+.str-panel{display:none}
+.str-panel.active{display:block}
+.str-intro{background:var(--card);border-radius:10px;padding:13px 14px;font-size:0.85rem;margin-bottom:10px;line-height:1.5;color:var(--dim)}
+.str-intro strong{color:var(--text)}
+.exercise-card{background:var(--card);border-radius:10px;padding:12px 14px;margin-bottom:7px;display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.ex-main{flex:1}
+.ex-name{font-weight:600;font-size:0.9rem;margin-bottom:3px}
+.ex-note{font-size:0.79rem;color:var(--dim);line-height:1.4}
+.ex-sets{background:var(--card2);border-radius:6px;padding:5px 10px;font-size:0.78rem;font-weight:700;font-family:ui-monospace,monospace;white-space:nowrap;flex-shrink:0;color:var(--strength-col)}
+.notes-subnav{display:flex;margin-bottom:16px;background:var(--card);border-radius:10px;overflow:hidden;border:1px solid var(--border)}
+.notes-sub-btn{flex:1;padding:10px 6px;font-size:0.74rem;font-weight:600;text-align:center;cursor:pointer;background:none;border:none;color:var(--dim);font-family:var(--font);transition:all 0.15s;border-right:1px solid var(--border)}
+.notes-sub-btn:last-child{border-right:none}
+.notes-sub-btn.active{background:var(--card2);color:var(--text)}
+.notes-section{display:none}
+.notes-section.active{display:block}
+.n-card{background:var(--card);border-radius:10px;padding:14px;margin-bottom:10px;font-size:0.87rem;line-height:1.55}
+.n-card h3{font-size:0.76rem;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--dim);margin-bottom:10px}
+.n-card p{margin-bottom:8px;color:var(--dim)}
+.n-card p:last-child{margin-bottom:0}
+.n-card strong{color:var(--text)}
+.n-card ul{padding-left:18px;margin:6px 0}
+.n-card li{margin-bottom:5px;color:var(--dim)}
+.n-card li strong{color:var(--text)}
+.callout{border-radius:8px;padding:11px 13px;margin:8px 0;font-size:0.84rem;line-height:1.45}
+.callout.amber{background:rgba(240,136,62,0.08);border-left:3px solid var(--threshold-col)}
+.callout.green{background:rgba(63,185,80,0.08);border-left:3px solid var(--base)}
+.callout.red{background:rgba(248,81,73,0.08);border-left:3px solid var(--race-col)}
+.callout.blue{background:rgba(88,166,255,0.08);border-left:3px solid var(--easy-col)}
+.callout.yellow{background:rgba(227,179,65,0.08);border-left:3px solid var(--specific)}
+.callout.purple{background:rgba(188,140,255,0.08);border-left:3px solid var(--taper)}
+.callout p{margin-bottom:5px;color:var(--dim)}
+.callout p:last-child{margin-bottom:0}
+.callout strong{color:var(--text)}
+.save-bar{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--card);border:1px solid var(--border);padding:10px 16px;z-index:150;display:flex;align-items:center;justify-content:center;gap:12px;border-radius:50px;transition:transform 0.28s cubic-bezier(0.32,0.72,0,1),opacity 0.28s;box-shadow:0 4px 24px rgba(0,0,0,0.6);min-width:220px}
+.save-bar.hidden{transform:translateX(-50%) translateY(100px);opacity:0;pointer-events:none}
+.save-btn{background:rgba(240,136,62,0.1);border:1.5px solid var(--quality-col);color:var(--quality-col);padding:9px 24px;border-radius:40px;font-size:0.84rem;font-weight:700;cursor:pointer;font-family:var(--font);transition:all 0.2s;white-space:nowrap}
+.save-btn:hover{background:rgba(240,136,62,0.2)}
+.save-status{font-size:0.75rem;color:var(--dim);flex-shrink:0}
+
+/* ── EDIT / ADD SESSION FEATURE ── */
+.session-edit-btn{width:24px;height:24px;border-radius:6px;border:1.5px solid;background:transparent;display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;font-size:11px;transition:opacity .15s;line-height:1;padding:0}
+.session-edit-btn:hover{opacity:.65}
+.type-easy .session-edit-btn{border-color:var(--easy-col);color:var(--easy-col)}
+.type-quality .session-edit-btn{border-color:var(--quality-col);color:var(--quality-col)}
+.type-long .session-edit-btn{border-color:var(--longrun-col);color:var(--longrun-col)}
+.type-strength .session-edit-btn{border-color:var(--strength-col);color:var(--strength-col)}
+.type-race .session-edit-btn{border-color:var(--race-col);color:var(--race-col)}
+.type-rest .session-edit-btn{display:none}
+.ea-add-btn{width:26px;height:26px;border-radius:8px;border:1.5px solid #22d3ee;background:rgba(34,211,238,.08);color:#22d3ee;font-size:16px;display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;line-height:1;padding:0;transition:background .15s}
+.ea-add-btn:hover{background:rgba(34,211,238,.18)}
+.coach-banner{position:sticky;top:0;z-index:999;background:#e3b341;color:#0d1117;font-size:12px;font-weight:700;letter-spacing:.02em;text-align:center;padding:7px 12px}
+body.coach-view .session-edit-btn,body.coach-view .ea-add-btn,body.coach-view .save-bar,body.coach-view #sheetDelete{display:none!important}
+body.coach-view .completion-btn{pointer-events:none}
+body.coach-view .thero-btn{display:none!important}
+.week-card .ea-add-btn{display:none}
+.week-card.open .ea-add-btn{display:flex}
+.ea-ov{position:fixed;inset:0;background:rgba(0,0,0,.65);z-index:200;opacity:0;pointer-events:none;transition:opacity .25s}
+.ea-ov.on{opacity:1;pointer-events:all}
+.ea-sh{position:fixed;bottom:0;left:0;right:0;background:var(--card);border-radius:20px 20px 0 0;z-index:201;transform:translateY(100%);transition:transform .3s cubic-bezier(.32,.72,0,1);max-height:88vh;display:flex;flex-direction:column;max-width:680px;margin:0 auto}
+.ea-sh.open{transform:translateY(0)}
+.ea-hdl{width:36px;height:4px;background:var(--border);border-radius:2px;margin:10px auto 6px;flex-shrink:0}
+.ea-head{padding:10px 20px 12px;border-bottom:1px solid var(--border);flex-shrink:0}
+.ea-steps{display:flex;align-items:center;gap:5px;margin-bottom:6px}
+.ea-dot{width:7px;height:7px;border-radius:50%;background:var(--border);transition:background .2s}
+.ea-dot.on{background:var(--base)}.ea-dot.cur{background:#22d3ee}
+.ea-slbl{font-size:0.68rem;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--dim);margin-left:3px}
+.ea-title{font-size:1.2rem;font-weight:900;font-family:var(--display);margin-bottom:2px}
+.ea-sub{font-size:0.76rem;color:var(--dim)}
+.ea-body{flex:1;overflow-y:auto;padding:14px 20px;-webkit-overflow-scrolling:touch}
+.ea-foot{flex-shrink:0;padding:12px 20px;border-top:1px solid var(--border);display:flex;gap:8px;background:var(--card)}
+.ea-bp{flex:1;padding:11px;border-radius:10px;background:var(--base);color:#0d1117;font-size:0.86rem;font-weight:700;border:none;cursor:pointer;font-family:var(--font)}
+.ea-bp:hover{opacity:.85}.ea-bp:disabled{opacity:.35;cursor:default}
+.ea-bs{padding:11px 14px;border-radius:10px;border:1.5px solid var(--border);background:transparent;color:var(--dim);font-size:0.86rem;font-weight:600;cursor:pointer;font-family:var(--font)}
+.ea-bbk{display:flex;align-items:center;gap:4px;background:none;border:none;color:var(--dim);font-size:0.76rem;font-weight:600;cursor:pointer;font-family:var(--font);padding:0 0 12px}
+.ea-fl{font-size:0.68rem;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--dim);margin-bottom:6px}
+.ea-dg{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
+.ea-dp{width:52px;padding:8px 0;text-align:center;border-radius:10px;border:1.5px solid var(--border);background:transparent;color:var(--dim);font-size:0.82rem;font-weight:600;cursor:pointer;font-family:var(--font);transition:all .15s}
+.ea-dp.sel{border-color:var(--base);background:rgba(63,185,80,.1);color:var(--base);font-weight:800}
+.ea-tc{border-radius:10px;padding:12px 14px;border:1.5px solid var(--border);cursor:pointer;display:flex;align-items:center;gap:12px;margin-bottom:8px;transition:all .15s}
+.ea-tc.sel-e{border-color:var(--easy-col);background:rgba(88,166,255,.06)}
+.ea-tc.sel-q{border-color:var(--quality-col);background:rgba(240,136,62,.06)}
+.ea-tc.sel-l{border-color:var(--longrun-col);background:rgba(139,92,246,.06)}
+.ea-tci{width:36px;height:36px;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0}
+.ea-tc-e .ea-tci{background:rgba(88,166,255,.12);color:var(--easy-col)}
+.ea-tc-q .ea-tci{background:rgba(240,136,62,.12);color:var(--quality-col)}
+.ea-tc-l .ea-tci{background:rgba(139,92,246,.12);color:var(--longrun-col)}
+.ea-tn{font-size:0.88rem;font-weight:600}.ea-td{font-size:0.75rem;color:var(--dim);margin-top:1px}
+.ea-tiers{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.ea-tp{padding:6px 10px;border-radius:14px;border:1.5px solid var(--border);background:transparent;color:var(--dim);font-size:0.75rem;font-weight:600;cursor:pointer;font-family:var(--font);transition:all .15s}
+.ea-tp.sel{border-color:var(--quality-col);background:rgba(240,136,62,.1);color:var(--quality-col)}
+.ea-sec{background:var(--bg);border-radius:10px;padding:11px 12px;margin-bottom:8px;border:1px solid rgba(48,54,61,.8)}
+.ea-sh2{display:flex;align-items:center;gap:6px;margin-bottom:8px}
+.ea-bar{width:3px;height:13px;border-radius:2px;flex-shrink:0}
+.ea-sl{font-size:0.68rem;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--dim)}
+.ea-rg{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+.ea-rc{display:flex;flex-direction:column;gap:5px}
+.ea-rl{font-size:0.72rem;color:var(--dim);text-align:center}
+.ea-fi{background:var(--card2);border:1.5px solid var(--border);border-radius:8px;padding:7px 6px;color:var(--text);font-size:0.82rem;font-family:var(--font);outline:none;width:100%;text-align:center}
+.ea-fi:focus{border-color:var(--easy-col)}
+.ea-pi{background:rgba(240,136,62,.08);border:1.5px solid var(--quality-col);border-radius:8px;padding:7px 6px;color:var(--quality-col);font-size:0.82rem;font-weight:700;font-family:var(--font);outline:none;width:100%;text-align:center}
+.ea-frow{display:flex;align-items:center;gap:7px}
+.ea-flbl{font-size:0.76rem;color:var(--dim);white-space:nowrap}
+.ea-pn{font-size:0.72rem;color:var(--base);margin-top:6px;display:flex;align-items:center;gap:4px}
+.ea-mtr{display:flex;align-items:center;justify-content:space-between}
+.ea-ttrk{width:40px;height:22px;border-radius:11px;background:var(--base);cursor:pointer;position:relative;flex-shrink:0;transition:background .2s}
+.ea-ttrk.off{background:var(--border)}
+.ea-tknb{position:absolute;top:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .15s}
+.ea-ttrk.off .ea-tknb{left:3px}.ea-ttrk .ea-tknb{left:calc(100% - 19px)}
+.ea-mpf{margin-top:10px;padding-top:10px;border-top:1px solid var(--border)}
+.ea-rlnk{text-align:center;padding:8px 0 2px;font-size:0.76rem;color:var(--dim);cursor:pointer;text-decoration:underline}
+.ea-ntag{font-size:0.6rem;font-weight:700;text-transform:uppercase;background:rgba(63,185,80,.15);color:var(--base);padding:2px 5px;border-radius:4px;margin-left:5px;vertical-align:middle}
+.ea-etag{font-size:0.6rem;font-weight:700;text-transform:uppercase;background:rgba(240,136,62,.12);color:var(--quality-col);padding:2px 5px;border-radius:4px;margin-left:5px;vertical-align:middle}
+.sheet-delete{width:100%;padding:13px;background:rgba(248,81,73,0.06);border:none;border-top:1px solid var(--border);color:var(--race-col);font-size:0.82rem;font-weight:600;font-family:var(--font);cursor:pointer;transition:background .15s}
+.sheet-delete:hover{background:rgba(248,81,73,0.13)}
+/* ── TODAY TAB (added) ── */
+#panel-today .today-top{display:flex;align-items:flex-end;justify-content:space-between;margin-bottom:16px}
+.today-day{font-family:var(--display);font-weight:900;font-size:1.9rem;line-height:0.95;letter-spacing:-0.01em}
+.today-date{font-size:0.8rem;color:var(--dim);margin-top:2px;font-weight:500}
+.tphase-card{background:var(--card);border-radius:14px;padding:15px;margin-bottom:16px}
+.tphase-head{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:12px;gap:10px}
+.tphase-wk{font-size:0.66rem;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;color:var(--dim)}
+.tphase-name{font-family:var(--display);font-weight:900;font-size:1.4rem;line-height:1.05;margin-top:1px;white-space:nowrap}
+.tphase-sub{font-size:0.7rem;color:var(--dim);text-align:right;max-width:120px;flex-shrink:0}
+.tphase-bar{display:flex;gap:3px;align-items:flex-end;height:28px}
+.tphase-seg{flex:1;border-radius:3px;transition:all .3s}
+.tphase-legend{display:flex;justify-content:space-between;margin-top:7px;font-size:0.56rem;color:#484f58;letter-spacing:0.04em;text-transform:uppercase;font-weight:600}
+.tlabel{font-size:0.66rem;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:var(--dim);margin:0 2px 9px}
+.thero{background:var(--card);border-radius:14px;overflow:hidden;margin-bottom:18px;border-left:4px solid var(--border)}
+.thero-pill{display:inline-flex;align-items:center;gap:7px;padding:4px 11px;border-radius:20px;font-size:0.66rem;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;margin-bottom:10px}
+.thero-pill .dot{width:7px;height:7px;border-radius:50%}
+.thero-title{font-family:var(--display);font-weight:900;font-size:1.75rem;line-height:1.02;margin-bottom:3px}
+.thero-sub{font-size:0.85rem;color:var(--dim);margin-bottom:13px}
+.thero-step{display:flex;gap:11px;margin-bottom:11px;align-items:flex-start}
+.thero-step .bar{width:3px;align-self:stretch;border-radius:2px;flex-shrink:0;margin-top:2px;min-height:18px}
+.thero-step .kind{font-size:0.6rem;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;margin-bottom:1px}
+.thero-step .txt{font-size:0.86rem;line-height:1.4}
+.thero-note{margin:4px 16px 14px;border-radius:8px;padding:10px 12px;font-size:0.8rem;line-height:1.5}
+.thero-btn{width:100%;padding:15px;border:none;cursor:pointer;font-family:var(--font);font-size:0.9rem;font-weight:700;transition:all .2s;border-top:1px solid var(--border)}
+.tsec-card{display:flex;align-items:center;gap:10px;background:var(--card2);border-radius:10px;padding:10px 12px;margin-bottom:8px;cursor:pointer;border-left:3px solid var(--border)}
+.tstrip{display:flex;gap:6px;margin-bottom:16px}
+.tstrip-day{flex:1;display:flex;flex-direction:column;align-items:center;gap:7px;cursor:pointer;padding:9px 0;border-radius:10px;border:1px solid transparent}
+.tstrip-lbl{font-size:0.62rem;font-weight:700;text-transform:uppercase}
+.tstrip-dot{width:24px;height:24px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:0.68rem;font-weight:800;font-family:var(--display);border:1.5px solid}
+.twk-prog{background:var(--card);border-radius:12px;padding:14px 16px;margin-bottom:18px}
+.tnext{display:flex;align-items:center;gap:12px;background:var(--card);border-radius:12px;padding:13px 14px;cursor:pointer;border-left:4px solid var(--border)}
+/* ── Run detail (shown on tapping a completed, Strava-linked session) ── */
+.run-detail{margin-top:14px;border-top:1px solid var(--border);padding-top:14px}
+.run-detail-loading{font-size:0.82rem;color:var(--dim);padding:12px 0}
+.run-map{width:100%;height:180px;border-radius:10px;overflow:hidden;margin-bottom:10px;background:var(--card2,#1c2128)}
+.run-splits{width:100%;border-collapse:collapse;font-size:0.78rem}
+.run-splits th{text-align:left;color:var(--dim);font-weight:600;padding:4px 6px;border-bottom:1px solid var(--border)}
+.run-splits td{padding:4px 6px;border-bottom:1px solid var(--border)}
+.run-chart-label{font-size:0.72rem;color:var(--dim);margin:12px 0 4px;font-weight:600}
+.run-chart-wrap{position:relative;width:100%;height:130px;margin-bottom:4px}
+.run-zones{width:100%;border-collapse:collapse;font-size:0.76rem;margin-top:2px}
+.run-zones td{padding:3px 6px;vertical-align:middle}
+.run-zones .zn-key{font-weight:700;width:42px}
+.run-zones .zn-range{color:var(--dim);width:64px;font-size:0.72rem}
+.run-zones .zn-bar-cell{width:100%}
+.run-zones .zn-bar-track{background:var(--card2,#1c2128);border-radius:4px;height:12px;width:100%;overflow:hidden}
+.run-zones .zn-bar-fill{height:100%;border-radius:4px}
+.run-zones .zn-pct{text-align:right;width:44px;font-variant-numeric:tabular-nums}
+</style>
+</head>
+<body>
+
+<!-- ══════════════════════════════════════════════
+     HEADER  ← ATHLETE DATA: replace all values
+     ══════════════════════════════════════════════ -->
+<div class="app-header">
+  <div class="block-label">18-WEEK MARATHON PLAN</div>
+  <div class="athlete-name">SHEEMA</div>
+  <div class="block-title">LAKE GARDA 2027</div>
+  <div class="athlete-meta">
+    <span>VDOT 29</span><span>MHR 210</span><span>HRR zones · Apple Watch</span><span>Sun 11 Apr 2027</span>
+  </div>
+
+  <!-- Countdown + orientation - populated in JS at bottom -->
+  <div style="display:flex;background:var(--card);border-radius:12px;margin-bottom:14px;overflow:hidden">
+    <div style="flex:0 0 128px;padding:16px 18px;border-right:1px solid var(--border);display:flex;flex-direction:column;justify-content:center">
+      <div id="cdDays" style="font-family:var(--display);font-size:2.5rem;font-weight:900;color:var(--easy-col);line-height:0.85">--</div>
+      <div style="font-size:0.62rem;font-weight:600;letter-spacing:0.1em;text-transform:uppercase;color:var(--dim);margin-top:6px">Days to race</div>
+      <div style="font-size:0.7rem;color:var(--dim);margin-top:6px">Sun 11 Apr · Lake Garda, Italy</div>
+
+    </div>
+    <div style="flex:1;padding:14px 16px;display:flex;flex-direction:column;justify-content:center;gap:11px">
+      <div style="display:flex;align-items:baseline;gap:7px">
+        <span id="hdrWeek" style="font-family:var(--display);font-weight:900;font-size:1.3rem;color:var(--threshold-col);line-height:1">Week --</span>
+        <span id="hdrPhase" style="font-size:0.78rem;color:var(--dim)">of --</span>
+      </div>
+      <div>
+        <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:4px">
+          <span style="font-size:0.62rem;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:var(--dim)">This week</span>
+          <span style="font-size:0.72rem;color:var(--text)"><strong id="hdrKmDone" style="color:var(--threshold-col)">0</strong> / <span id="hdrKmTotal">--</span> km</span>
+        </div>
+        <div style="height:3px;background:var(--border);border-radius:2px;overflow:hidden"><div id="hdrKmFill" style="height:100%;width:0;background:var(--threshold-col);border-radius:2px;transition:width .4s"></div></div>
+      </div>
+    </div>
+  </div>
+  <!-- Goals ← ATHLETE DATA -->
+<div id="masthead-extra" style="display:none">
+  <div class="goals-row">
+    <div class="goal-card"><div class="goal-label">Goal A</div><div class="goal-a">4:56</div></div>
+    <div class="goal-card"><div class="goal-label">Goal B</div><div class="goal-b">4:59:59</div></div>
+    <div class="goal-card"><div class="goal-label">Race Pace</div><div class="goal-pace">7:01</div></div>
+  </div>
+
+  <div class="chart-label">Weekly Volume (km)</div>
+  <div class="vol-chart" id="volChart"></div>
+  </div>
+</div>
+
+<!-- Tab bar - do not change -->
+<nav class="tab-bar">
+  <div class="tab-inner">
+    <button class="tab-btn active" onclick="switchTab('today',this)">Today</button>
+    <button class="tab-btn" onclick="switchTab('plan',this)">Plan</button>
+    <button class="tab-btn" onclick="switchTab('paces',this)">Paces</button>
+    <button class="tab-btn" onclick="switchTab('strength',this)">Strength</button>
+    <button class="tab-btn" onclick="switchTab('notes',this)">Notes</button>
+  </div>
+</nav>
+
+<!-- ══════════════════════════════════════════════
+     PLAN - update chip label text only (Wk X–X)
+     Keep class names base/threshold-ph/specific/taper
+     ══════════════════════════════════════════════ -->
+<div id="panel-today" class="panel active"></div>
+
+<div id="panel-plan" class="panel">
+  <div class="phase-chips">
+    <button class="phase-chip base active" onclick="filterPhase('base',this)">Base · Wk 1–4</button>
+    <button class="phase-chip threshold-ph" onclick="filterPhase('threshold-ph',this)">Threshold · Wk 5–13</button>
+    <button class="phase-chip specific" onclick="filterPhase('specific',this)">Specific · Wk 14–16</button>
+    <button class="phase-chip taper" onclick="filterPhase('taper',this)">Taper · Wk 17–18</button>
+  </div>
+
+  <div id="week-list"></div>
+</div>
+
+<!-- ══════════════════════════════════════════════
+     PACES - ← ATHLETE DATA: replace all content
+     Keep all CSS class names exactly as shown
+     ══════════════════════════════════════════════ -->
+<div id="panel-paces" class="panel">
+  <div class="state-box">
+    <strong>Easy is a state, not a pace.</strong> Easy running is defined by what your body is doing, aerobic and conversational with low lactate, not by what your watch says. On a hot day easy might be 9:10/km. On a cold recovered morning it might be 8:00/km. Both are correct if HR stays in zone. The pace shown for easy sessions is what your Aerobic Endurance zone <em>typically produces right now</em>, not a target. As the block progresses that pace drops naturally at the same HR, and that drop is the clearest evidence the plan is working.
+  </div>
+  <div class="paces-intro">Half marathon 2:24:00 (Jan 2026) and 5K 29:50 (Mar 2026) indicate <strong>VDOT 29 to 31</strong>. The April 2026 marathon of 5:16:58 came in about 20 minutes slower than that half predicts, which points to durability rather than speed. We target <strong>7:01/km</strong> because your existing aerobic ceiling already supports it once the volume is there.</div>
+  <div class="pace-cards">
+    <div class="pace-card"><div class="pace-name">Recovery</div><div class="pace-val vc-dim">HR &lt;143</div><div class="pace-sub">~9:00+/km · shakeouts, cool-downs</div></div>
+    <div class="pace-card"><div class="pace-name">Easy / Long Run</div><div class="pace-val vc-easy">HR 143–167</div><div class="pace-sub">~8:00–8:50/km now · HR controls, pace describes</div></div>
+    <div class="pace-card"><div class="pace-name">Marathon Pace</div><div class="pace-val vc-mp">6:58–7:04/km</div><div class="pace-sub">Goal A 4:56 · Goal B 7:04–7:10/km · HR 168–184</div></div>
+    <div class="pace-card"><div class="pace-name">Threshold Tier 1</div><div class="pace-val vc-thr">7:02–7:08/km</div><div class="pace-sub">Wk 1–4 · HR 185–190</div></div>
+  </div>
+  <div class="prog-title">Threshold Pace Progression</div>
+  <table class="n-table">
+    <tr><th>Phase</th><th>Weeks</th><th>T-Pace</th><th>Rationale</th></tr>
+    <tr><td>Base</td><td>1–4</td><td class="mono">7:02–7:08/km</td><td>Set below your Jan 2026 half fitness. You are returning from injury at 15km a week and are not that athlete today.</td></tr>
+    <tr><td>Threshold</td><td>5–7</td><td class="mono">6:54–7:00/km</td><td>8 sec tightening as the aerobic base comes back.</td></tr>
+    <tr><td>Post-checkpoint</td><td>8–13</td><td class="mono">6:45–6:51/km</td><td>Reset from the Week 8 5K result. Held flat through Ramadan rather than progressed.</td></tr>
+    <tr><td>Post-Liverpool</td><td>14–18</td><td class="mono">6:37–6:43/km</td><td>Final tightening. Recalibrate from the Liverpool result before using it.</td></tr>
+  </table>
+  <div class="callout amber" style="margin-top:12px"><p><strong>These tiers are provisional until Week 8.</strong> Every pace above is derived from races that are nine to fifteen months old and pre-injury. The 5K checkpoint in Week 8 is what makes them real. If it comes in faster or slower than 29:50, move all four tiers by the same amount.</p></div>
+  <div class="zones-title">Heart Rate Reserve Zones (MHR 210, RHR 46)</div>
+  <div class="zone-rows">
+    <div class="zone-row zR"><div class="zone-num">R</div><div><div class="zone-name-text">Recovery</div><div class="zone-sub-text">Shakeouts, warm-ups, cool-downs</div></div><div class="zone-bpm">&lt;143</div></div>
+    <div class="zone-row z1"><div class="zone-num">AE</div><div><div class="zone-name-text">Aerobic Endurance</div><div class="zone-sub-text">Easy runs, long run easy portions</div></div><div class="zone-bpm">143–167</div></div>
+    <div class="zone-row z2"><div class="zone-num">AP</div><div><div class="zone-name-text">Aerobic Power</div><div class="zone-sub-text">Marathon pace segments, steady running</div></div><div class="zone-bpm">168–184</div></div>
+    <div class="zone-row z3"><div class="zone-num">T</div><div><div class="zone-name-text">Threshold</div><div class="zone-sub-text">Tempo and cruise intervals</div></div><div class="zone-bpm">185–190</div></div>
+    <div class="zone-row z4"><div class="zone-num">ANE</div><div><div class="zone-name-text">Anaerobic Endurance</div><div class="zone-sub-text">Hill reps, 5K checkpoint</div></div><div class="zone-bpm">191–202</div></div>
+    <div class="zone-row z5"><div class="zone-num">ANP</div><div><div class="zone-name-text">Anaerobic Power</div><div class="zone-sub-text">Strides ceiling, brief touches only</div></div><div class="zone-bpm">&gt;202</div></div>
+  </div>
+  <div class="callout red" style="margin-top:14px"><p><strong>Verify MHR 210 before you trust any of these bands.</strong> Apple Watch wrist optical HR can lock onto cadence and report a false high, and a single 210 reading could be that. Two checks. At the Week 8 5K, your maximum should reach within about 5 bpm of 210. At Liverpool, your average HR over a hard half should land in Threshold, 185 to 190, or the very top of Aerobic Power. If your hard half averages below about 170, the 210 is too high and every band in this table needs shifting down. Tell me the numbers and I will rebuild them.</p></div>
+  <div class="callout blue" style="margin-top:10px"><p><strong>Why there are no interval sessions in this plan.</strong> Marathon energy is close to fully aerobic, and interval work in a marathon block only earns its keep for athletes near VDOT 50 who have run the volume to absorb it. Your 5K already says your speed ceiling supports a 4:42 marathon. Your actual marathon was 5:16:58. The gap is time on feet, not top end, so the block spends its hard days on threshold and marathon pace. Hill reps in Week 7 and strides throughout cover the neuromuscular side at a fraction of the tendon cost.</p></div>
+
+</div>
+
+<!-- ══════════════════════════════════════════════
+     STRENGTH - ← ATHLETE DATA: replace all content
+     Keep CSS classes and HTML structure exactly
+     ══════════════════════════════════════════════ -->
+<div id="panel-strength" class="panel">
+  <div class="str-tabs">
+    <button class="str-tab active-a" onclick="switchStrength('a',this)">Placement</button>
+    <button class="str-tab" onclick="switchStrength('b',this)">Priorities</button>
+  </div>
+  <div id="str-a" class="str-panel active">
+    <div class="str-intro"><strong>Your gym work is self-managed and stays that way.</strong> This plan prescribes no lifting sessions. What it does is tell you where two sessions fit without damaging the running, given Monday, Thursday and Friday are your high-fatigue days and Thursday is a hard rest day.</div>
+    <div class="exercise-card"><div class="ex-main"><div class="ex-name">Monday</div><div class="ex-note">Best slot for the heavier lower-body session. It sits 24 hours after Sunday's long run and 48 hours before Wednesday quality, so neither run session pays for it.</div></div><div class="ex-sets">Lower</div></div>
+    <div class="exercise-card"><div class="ex-main"><div class="ex-name">Friday</div><div class="ex-note">Upper and core only. Saturday is a real run in Weeks 5 to 9, 15 and 16, so heavy lower-body work stays off Friday in those weeks.</div></div><div class="ex-sets">Upper</div></div>
+    <div class="exercise-card"><div class="ex-main"><div class="ex-name">Thursday</div><div class="ex-note">Nothing. Not a light session, not mobility as a workout. Thursday is the non-negotiable rest day and it is doing real work.</div></div><div class="ex-sets">Rest</div></div>
+    <div class="exercise-card"><div class="ex-main"><div class="ex-name">Week 14 and Week 18</div><div class="ex-note">Drop heavy lower-body work entirely in B-race week and race week. Keep upper and core if you want the routine.</div></div><div class="ex-sets">Skip</div></div>
+    <div class="exercise-card"><div class="ex-main"><div class="ex-name">Weeks 15 to 17</div><div class="ex-note">Reduce lower-body load by roughly a third. You are not building strength now, you are keeping what you have while the running load peaks.</div></div><div class="ex-sets">−33%</div></div>
+  </div>
+  <div id="str-b" class="str-panel">
+    <div class="str-intro"><strong>Why the gym matters more than usual for you.</strong> A meta-analysis of 26 randomised trials (Lauersen et al., <em>BJSM</em>) found strength training cut overuse running injuries by roughly half, a larger and more consistent effect than stretching, foam rolling or footwear. With an iliopsoas tendinopathy behind you and a posterior tibialis that is managed rather than resolved, that is the single highest-value thing you do outside running. Heavier leg strength is also linked specifically to smaller economy loss late in long efforts (Malinen et al. 2026), which is the part of the race this block is built around.</div>
+    <div class="callout amber"><p><strong>Your physio outranks this tab.</strong> If anything below conflicts with what you have been given for the tendons, follow the physio. These are priorities, not prescriptions.</p></div>
+    <div class="exercise-card"><div class="ex-main"><div class="ex-name">Calf and posterior tibialis loading</div><div class="ex-note">Heel raises through full range, and resisted inversion work. Tendons want progressive load, not rest. This is what keeps the post-tib managed as weekly volume roughly triples across the block.</div></div><div class="ex-sets">Priority 1</div></div>
+    <div class="exercise-card"><div class="ex-main"><div class="ex-name">Hip flexor strength through range</div><div class="ex-note">Loaded hip flexion, not stretching. Iliopsoas tendinopathy usually responds to strength, and aggressive stretching of an irritated tendon tends to make it worse.</div></div><div class="ex-sets">Priority 2</div></div>
+    <div class="exercise-card"><div class="ex-main"><div class="ex-name">Glute and single-leg work</div><div class="ex-note">Split squats, step-ups, single-leg deadlift. Single-leg loading is closer to what running actually asks of you than bilateral work.</div></div><div class="ex-sets">Priority 3</div></div>
+    <div class="exercise-card"><div class="ex-main"><div class="ex-name">Elliptical</div><div class="ex-note">Keep the session you already do. It also appears as an optional 30 to 40 min straight after the Week 15 and 16 long runs. If a run is cancelled for a niggle rather than life, 40 to 50 min at easy HR replaces most of its aerobic value at no impact cost.</div></div><div class="ex-sets">Keep</div></div>
+  </div>
+
+</div>
+
+<!-- ══════════════════════════════════════════════
+     NOTES - ← ATHLETE DATA: replace all content
+     Keep all IDs, classes, and structure exactly
+     ══════════════════════════════════════════════ -->
+<div id="panel-notes" class="panel">
+  <div class="notes-subnav">
+    <button class="notes-sub-btn active" onclick="switchNotes('assessment',this)">Assessment</button>
+    <button class="notes-sub-btn" onclick="switchNotes('fuelling',this)">Fuelling</button>
+    <button class="notes-sub-btn" onclick="switchNotes('raceday',this)">Race Day</button>
+    <button class="notes-sub-btn" onclick="switchNotes('decisions',this)">Decisions</button>
+  </div>
+  <div id="notes-assessment" class="notes-section active">
+    <div class="n-card"><h3>Predictor Models</h3>
+      <table class="n-table"><tr><th>Model</th><th>Source</th><th>Predicts</th></tr>
+        <tr><td>Daniels VDOT</td><td>5K 29:50, Mar 2026</td><td class="mono"><strong>4:42</strong></td></tr>
+        <tr><td>Riegel</td><td>5K 29:50, Mar 2026</td><td class="mono"><strong>4:46</strong></td></tr>
+        <tr><td>Riegel</td><td>10K 1:04:06, Oct 2025</td><td class="mono"><strong>4:55</strong></td></tr>
+        <tr><td>Daniels VDOT</td><td>HM 2:24:00, Jan 2026</td><td class="mono"><strong>4:55</strong></td></tr>
+        <tr><td>Riegel</td><td>HM 2:24:00, Jan 2026</td><td class="mono"><strong>5:00</strong></td></tr>
+        <tr><td>Actual</td><td>Marathon, Apr 2026</td><td class="mono"><strong>5:16:58</strong></td></tr>
+      </table>
+      <div class="callout blue" style="margin-top:10px"><p><strong>Verdict: Goal A is a fair target, and the limiter is durability, not speed.</strong> Every predictor from 5K to half marathon puts you between 4:42 and 5:00. You ran 5:16:58. A gap that size, in that direction, points to endurance rather than speed, and your training fits that picture: 15km a week now, 20km at your best, and a longest run of 10km in the last month. 4:56 does not ask you to get faster. It asks you to hold the fitness you already have across the full distance.</p></div>
+      <div class="callout amber"><p><strong>The honest caveat.</strong> Those predictors come from races nine to fifteen months old, run before the iliopsoas tendinopathy in May 2026. You are not currently that athlete. The Week 8 5K checkpoint is what turns these numbers from a hypothesis into a plan, and the Liverpool half is the second check. Both are built into the block for exactly that reason.</p></div>
+    </div>
+    <div class="n-card"><h3>What This Block Must Deliver</h3><ul>
+      <li><strong>Volume:</strong> 25km in Week 1 to 56km in Week 16, close to four times where you are now, built over sixteen weeks.</li>
+      <li><strong>Long run:</strong> 10km to 26km, about 3h20. That is as far as the 3.5 hour cap and the 110 percent rule both allow from a 10km start.</li>
+      <li><strong>Durability:</strong> from Week 5, outside Ramadan and deloads, Saturday grows toward half of Sunday's distance so the long run starts on tired legs. The peak weekend is about five hours of running across two days.</li>
+      <li><strong>MP endurance:</strong> 3km at marathon pace in Week 6 to 10km in Week 16, always at the end of a long run, so the last 70 minutes of the biggest session are at race pace on tired legs.</li>
+      <li><strong>Threshold ceiling:</strong> 7:02–7:08/km down to 6:37–6:43/km across four tiers, each one recalibrated against a real result rather than assumed.</li>
+      <li><strong>Gut training:</strong> gels in every long run from Week 6, building to 60g of carbohydrate an hour. It needs to be working by Week 15, not discovered in April.</li>
+      <li><strong>Tendon tolerance:</strong> no training session exceeds 110 percent of your own longest run from the previous 30 days. The two races are the only exceptions. That rule matters more for your injury risk than the weekly total does.</li>
+    </ul></div>
+    <div class="n-card"><h3>Structural Decisions You Should Know About</h3>
+      <div class="callout blue"><p><strong>Sunday is the long run, and Saturday sets it up.</strong> Both your races are Sunday, so long runs rehearse the race-day breakfast, timing and body clock, and Monday is a non-running day straight afterwards. From Week 5, outside Ramadan and deloads, Saturday is a deliberate pre-fatigue run of up to half Sunday's distance, so the back end of the long run is done on legs that are already tired.</p></div>
+      <div class="callout amber"><p><strong>Why the long run stops at 26km.</strong> On race day your km 30 arrives at about 3h30, and the last 12km takes about 85 minutes. A single training run that long would break the 110 percent rule from a 10km start in sixteen weeks, so the last hour is trained in pieces instead: tired legs from Saturday, 10km at marathon pace to finish the peak run, and an optional 30 to 40 min on the elliptical after the two biggest long runs to take time on feet past four hours. The longer Saturdays are the part to clear with your physio first.</p></div>
+      <div class="callout blue"><p><strong>Wednesday carries quality, or Sunday does, never both.</strong> Below 60km a week the cap is one quality session. In weeks where the long run has a marathon pace block, Wednesday drops to easy running with strides. That is not a missing session, it is the rule being obeyed.</p></div>
+      <div class="callout blue"><p><strong>Thursday is untouchable.</strong> It sits 24 hours after Wednesday quality and it is the only full rest day in a week that also carries two gym sessions and 6:30 of sleep a night. Nothing moves onto it.</p></div>
+      <div class="callout blue"><p><strong>Ramadan shapes Weeks 10 to 13.</strong> The build is front-loaded into Weeks 1 to 9, and the fasting month carries two deloads and two build weeks. How to rearrange it around your non-fasting days is in the Decisions tab.</p></div>
+    </div>
+  </div>
+  <div id="notes-fuelling" class="notes-section">
+    <div class="n-card"><h3>Daily Targets</h3>
+      <p>Targets are per kilogram of body mass. Multiply by your own weight.</p>
+      <table class="n-table"><tr><th>Day type</th><th>Carbs g/kg</th><th>Example, 60kg</th></tr>
+        <tr><td>Rest / easy</td><td>5–7</td><td class="mono">300–420g</td></tr>
+        <tr><td>Quality day</td><td>7–8</td><td class="mono">420–480g</td></tr>
+        <tr><td>Long run day</td><td>8–10</td><td class="mono">480–600g</td></tr>
+        <tr><td>Carb load (race week)</td><td>7–10</td><td class="mono">420–600g</td></tr>
+      </table>
+      <p style="margin-top:10px"><strong>Protein:</strong> 1.8 g/kg per day, which is about 108g at 60kg. 25 to 30g within two hours of every session.</p>
+      <div class="callout amber"><p><strong>No calorie restriction during this block.</strong> Weekly volume nearly quadruples from where you are now by late March. Running low on available energy while that happens is the fastest route back to the tendon problems you have just got on top of, and it blunts the adaptation you are paying for in training time.</p></div>
+      <div class="callout blue"><p><strong>Halal and caffeine-free gels.</strong> Check gel ingredient lists for gelatin, which is usually porcine, and for alcohol-based flavourings or carriers. Products labelled vegan generally resolve the gelatin question, but confirm the flavourings with the manufacturer rather than assuming. You do not take caffeine, so choose the caffeine-free version of whatever you settle on. Decide this in December and test it in Week 6, not in April.</p></div>
+    </div>
+    <div class="n-card"><h3>Long Run Fuelling</h3>
+      <table class="n-table"><tr><th>Run length</th><th>Protocol</th></tr>
+        <tr><td>Under 75 min</td><td>Water only. Optional gel at 60 min.</td></tr>
+        <tr><td>75–120 min (Wk 1–9)</td><td>Gel at 20 min then every 30 to 35 min. Target 45 to 60g an hour.</td></tr>
+        <tr><td>Over 120 min (Wk 11–17)</td><td>Gel at 20 min then every 25 to 30 min. Target 60g an hour.</td></tr>
+      </table>
+      <div class="callout blue"><p><strong>Your long runs run long in time, not distance.</strong> A 26km long run at your pace is over three hours, which is marathon-length fuelling even though the distance is not. Fuel every long run from Week 6 by the clock, not by the kilometres. If you add the elliptical in Weeks 15 and 16, keep the same 30 minute gel clock until you stop, and treat the longer Saturdays as the first half of the weekend: eat that evening as you would before a race.</p></div>
+    </div>
+    <div class="n-card"><h3>Ramadan, 8 Feb to 7 Mar (Weeks 10 to 13)</h3>
+      <div class="callout blue"><p><strong>What the research actually says.</strong> Performance decrements across Ramadan in trained athletes are generally small, and they track sleep loss and dehydration far more closely than they track the fasting itself (Chaouachi et al., <em>Journal of Sports Sciences</em>, 2012; Maughan et al., <em>BJSM</em>, 2010). Protect sleep and total fluid and the training largely holds. Let those slide and it will not, regardless of how well the sessions are structured.</p></div>
+      <table class="n-table"><tr><th>Element</th><th>Approach</th></tr>
+        <tr><td>Session timing</td><td>Easy runs in the hour before iftar so you refuel immediately after. Long runs and the one quality session 90 to 120 min after iftar.</td></tr>
+        <tr><td>Hydration</td><td>Iftar to suhoor is your whole window. Target pale urine at suhoor, and add electrolyte to at least one drink rather than relying on plain water.</td></tr>
+        <tr><td>Suhoor</td><td>Slow carbohydrate plus protein plus fluid. Eat as late in the window as you can manage.</td></tr>
+        <tr><td>Protein</td><td>Split across iftar, the evening, and suhoor rather than loading it all at iftar.</td></tr>
+        <tr><td>Sleep</td><td>Your 6:30 is already the tightest constraint in this plan. Split sleep is normal in Ramadan and it counts. A post-suhoor nap is training, not laziness.</td></tr>
+      </table>
+      <div class="callout amber"><p><strong>Week 10 is a planned deload and Week 13 is another.</strong> The first week of fasting is the hardest and the fourth is where accumulated sleep debt shows. Weeks 11 and 12 are where the real work sits, because that is when most people are best adapted. This is why the block front-loads its build into Weeks 1 to 9. If your non-fasting days fall inside the block, the Decisions tab shows how to rearrange the weeks.</p></div>
+    </div>
+    <div class="n-card"><h3>Race Week Carb Load</h3><ul>
+      <li><strong>Thu and Fri:</strong> 7 to 10 g/kg a day. Front-load both days.</li>
+      <li><strong>Sat:</strong> maintenance only. Do not overstuff the night before.</li>
+      <li><strong>Eat:</strong> white rice, pasta, bread, bagels, jam, honey, cereal, juice, sports drink.</li>
+      <li><strong>Avoid:</strong> wholemeal, salad, nuts, lentils, heavy sauces, fried food.</li>
+      <li><strong>Expect 1 to 2kg of gain</strong> from glycogen and the water bound to it. That is fuel, not fat, and it is the point.</li>
+    </ul></div>
+  </div>
+  <div id="notes-raceday" class="notes-section">
+    <div class="n-card"><h3>Morning Protocol</h3>
+      <table class="n-table"><tr><th>Time</th><th>Action</th></tr>
+        <tr><td><strong>Wake</strong></td><td>3 hours before the gun. Up immediately, no snooze.</td></tr>
+        <tr><td><strong>+15 min</strong></td><td>Breakfast, 100 to 150g carbohydrate. Only food you have eaten before a long run in this block.</td></tr>
+        <tr><td><strong>+60 min</strong></td><td>500ml water with an electrolyte tab. Sip, do not down it.</td></tr>
+        <tr><td><strong>Start −45 min</strong></td><td>Leg swings, hip openers, 5 min jog, 3 × 100m strides.</td></tr>
+        <tr><td><strong>Start −20 min</strong></td><td>Stop drinking. Final toilet. Move to the start.</td></tr>
+        <tr><td><strong>Start −5 min</strong></td><td>Visualise km 0 to 5 at 7:12 to 7:16/km. Slower than feels right. That is the plan working.</td></tr>
+      </table>
+    </div>
+    <div class="n-card"><h3>Race Pacing: 3-Phase Progressive</h3>
+      <div class="callout blue"><p><strong>Why the three-phase model and not the four-phase one.</strong> The four-phase model with a controlled negative split is reserved for athletes with a demonstrated record of disciplined execution: an HR-controlled opening, no panic at halfway, fuelling kept on protocol, and an even or negative split. Five completions is real experience, but there is no split or HR data from any of them in this plan, so that record is not established yet. Until Garda shows it, you get the model with execution insurance built in.</p></div>
+      <div class="callout green"><p><strong>Phase 1 (km 0 to 5):</strong> 7:12 to 7:16/km. Roughly 12 sec/km slower than target. Let the adrenaline burn off and let people go past you.</p></div>
+      <div class="callout yellow"><p><strong>Phase 2 (km 5 to 30):</strong> 7:00 to 7:06/km, centred about two seconds slower than target. Lock the rhythm and do nothing interesting for 25 kilometres.</p></div>
+      <div class="callout purple"><p><strong>Phase 3 (km 30 to 42.2):</strong> target or faster. 6:54/km here delivers 4:56. Holding 7:01 delivers about 4:58. Holding 7:10 still delivers under 5:00.</p></div>
+      <table class="n-table" style="margin-top:10px">
+        <tr><th>Split</th><th>Target</th><th>Cumulative</th></tr>
+        <tr><td>0–5km</td><td class="mono">7:12–7:16</td><td class="mono">36:00–36:20</td></tr>
+        <tr><td>5–21.1km</td><td class="mono">7:00–7:06</td><td class="mono"><strong>~2:29:15</strong></td></tr>
+        <tr><td>21.1–30km</td><td class="mono">7:00–7:06</td><td class="mono">~3:31:45</td></tr>
+        <tr><td>30–42.2km</td><td class="mono">6:51–6:57 for Goal A</td><td class="mono"><strong>~4:56:00</strong></td></tr>
+      </table>
+      <div class="callout amber"><p><strong>Halfway will read about 2:29. Do not panic and do not accelerate.</strong> That is the correct first half of a 4:56 run progressively. A 2:29 half followed by a 2:27 half is the race. Time banked early is usually repaid with interest after 30km.</p></div>
+    </div>
+    <div class="n-card"><h3>Race Gel Protocol</h3>
+      <p>Every 30 minutes from 0:20. All caffeine-free. Target 60g of carbohydrate an hour.</p>
+      <table class="n-table"><tr><th>Gel</th><th>Time</th><th>~km</th><th>Note</th></tr>
+        <tr><td>1</td><td class="mono">0:20</td><td class="mono">~2.9</td><td>Before you feel you need it</td></tr>
+        <tr><td>2</td><td class="mono">0:50</td><td class="mono">~7.1</td><td></td></tr>
+        <tr><td>3</td><td class="mono">1:20</td><td class="mono">~11.4</td><td></td></tr>
+        <tr><td>4</td><td class="mono">1:50</td><td class="mono">~15.7</td><td></td></tr>
+        <tr><td>5</td><td class="mono">2:20</td><td class="mono">~20.0</td><td>Just before halfway</td></tr>
+        <tr><td>6</td><td class="mono">2:50</td><td class="mono">~24.2</td><td></td></tr>
+        <tr><td>7</td><td class="mono">3:20</td><td class="mono">~28.5</td><td>The one that decides the race</td></tr>
+        <tr><td>8</td><td class="mono">3:50</td><td class="mono">~32.8</td><td></td></tr>
+        <tr><td>9</td><td class="mono">4:20</td><td class="mono">~37.1</td><td>Take it even if you do not want it</td></tr>
+      </table>
+      <div class="callout red"><p><strong>Gel 7 at about km 28 is the most important thing you do all day.</strong> It lands just before km 30, where glycogen is lowest and the wall usually arrives, and it has to go in while you still feel fine. By the time you feel like you need it, it is 20 minutes too late. An aid station sports drink can stand in for one gel if your stomach has had enough, but not for two.</p></div>
+    </div>
+  </div>
+  <div id="notes-decisions" class="notes-section">
+    <div class="n-card"><h3>Ramadan: Weeks 10 to 13</h3>
+      <p>Ramadan runs from around 8 Feb to 7 Mar, which lines up with Weeks 10 to 13. Weeks 10 and 13 are deloads, because the first week of fasting is the hardest and the last carries the most sleep debt. Weeks 11 and 12 hold the real work. Session timing, hydration and sleep are in the Fuelling tab.</p>
+      <div class="callout blue"><p><strong>Your non-fasting days change the plan, not just the timing.</strong> Being able to eat and drink around a session matters more for Ramadan training than anything else, so the heaviest work should land on the days you are not fasting, as far as the load rules allow. The deload follows your first fasting week, not the calendar.</p></div>
+      <table class="n-table"><tr><th>Non-fasting days fall in</th><th>Do this</th></tr>
+        <tr><td>Week 10</td><td>Swap Weeks 10 and 11. Run Week 11's sessions in Week 10 with Saturday back up to 8km, and make Week 11 the deload. Week 12's sessions stay put: straight after Week 9 they would break both the long run and the MP progression rules.</td></tr>
+        <tr><td>Week 11 or 12</td><td>Run the week as written, but in the daytime with normal fuelling, and take Saturday back up to 8km.</td></tr>
+        <tr><td>Week 13</td><td>Keep the deload. Liverpool is the following Sunday, so use the week to arrive fully fuelled and hydrated rather than to add work.</td></tr>
+        <tr><td>Across two weeks</td><td>Sunday decides it. The week whose long run lands on a non-fasting day is your non-fasting week. If the days end on a Saturday, run the long run on Saturday and Saturday's easy run on Sunday.</td></tr>
+      </table>
+      <div class="callout amber"><p><strong>How you feel on your period outranks the table.</strong> Research on cycle phase finds at most a small average effect on performance, mostly in the first days of a period, with large differences between women (McNulty et al., <em>Sports Medicine</em>, 2020). If your first day or two are rough, put the long run later in the window rather than on day one.</p></div>
+      <div class="callout amber"><p><strong>Making up missed fasts.</strong> If you make them up before 11 April, Thursdays are the best slot because they are already rest days. Avoid long-run days and the day before them, Liverpool week, and the last two weeks before Garda.</p></div>
+    </div>
+    <div class="n-card"><h3>B-Race Recalibration: Liverpool, Sun 14 Mar</h3>
+      <p>Run Liverpool at 92 to 94 percent, not flat out. You will be six days out of Ramadan and still rebuilding hydration and glycogen, and Week 16 has to carry the peak long run. Because the effort is controlled, treat the result as 60 to 90 seconds slower than a true maximal half before reading this table.</p>
+      <table class="n-table"><tr><th>Liverpool HM</th><th>Marathon target</th><th>Race MP</th></tr>
+        <tr><td class="mono">Sub 2:20</td><td class="mono">4:48–4:52</td><td class="mono">6:49–6:55</td></tr>
+        <tr><td class="mono">2:20–2:24</td><td class="mono"><strong>4:52–4:58, Goal A is on</strong></td><td class="mono">6:55–7:03</td></tr>
+        <tr><td class="mono">2:24–2:28</td><td class="mono">4:58–5:06, Goal B</td><td class="mono">7:03–7:15</td></tr>
+        <tr><td class="mono">2:28–2:34</td><td class="mono">5:06–5:18</td><td class="mono">7:15–7:32</td></tr>
+        <tr><td class="mono">Over 2:34</td><td class="mono">Race on effort, chase the PB not the clock</td><td class="mono">by feel</td></tr>
+      </table>
+      <div class="callout amber"><p><strong>Read the Liverpool result in context.</strong> It falls six days after a month of fasting and no taper precedes it. A number two to four minutes off what you expect is not evidence the block has failed. If it is more than five minutes off, tell me and we move the target rather than the training.</p></div>
+    </div>
+    <div class="n-card"><h3>The Two Accepted Spikes</h3>
+      <p>Every session in this block sits inside 110 percent of your own longest run from the previous 30 days, which is the load rule with real cohort evidence behind it (Frandsen et al., <em>BJSM</em> 2025, 5,205 runners). Two sessions break it on purpose, and both are races.</p>
+      <table class="n-table"><tr><th>Session</th><th>Spike</th><th>Why it stands</th></tr>
+        <tr><td>Liverpool, 14 Mar</td><td class="mono">21.1 vs 18km</td><td>A registered race cannot be built up to gradually. It is preceded by a deload week, run at 92 to 94 percent rather than maximal, and followed by an easy Tuesday.</td></tr>
+        <tr><td>Lake Garda, 11 Apr</td><td class="mono">42.2 vs 24km</td><td>Every marathon does this. It is what the taper and sixteen weeks of long runs exist to absorb.</td></tr>
+      </table>
+      <div class="callout blue"><p><strong>Why this is less reckless than the numbers suggest.</strong> The rule compares against your own recent longest run, and yours is artificially low because of the layoff, not because your tissue has never handled more. You have five marathon completions and a 2:24 half. The metric cannot see that history, so judgement sits alongside it rather than being overruled by it. The rule still governs every training session in the block, which is where it does its real work.</p></div>
+      <div class="callout amber"><p><strong>Liverpool is also a stepping stone.</strong> The 24km and 26km long runs in Weeks 15 and 16 only sit inside the 110 percent rule because Liverpool is in the 30-day window. If you miss Liverpool, run 19km easy that Sunday instead, then 20km with 8km at MP in Week 15 and 22km with 10km at MP in Week 16.</p></div>
+    </div>
+    <div class="n-card"><h3>Daily Flags</h3><ul>
+      <li><strong>RHR 5+ bpm above your 46 baseline, two mornings running:</strong> drop to easy. No quality.</li>
+      <li><strong>RHR 8+ bpm above baseline:</strong> full rest. Reassess the next morning.</li>
+      <li><strong>Hip flexor or inner ankle pain that starts during a run or is there the next morning:</strong> amber. Cut volume 40 to 60 percent, no hills and no quality, reassess after five days. Not improving means physio, not persistence.</li>
+      <li><strong>Hip flexor or inner ankle complaint the morning after a long Saturday:</strong> the next Saturday goes back to 6km, and Sunday keeps its MP block but loses easy kilometres.</li>
+      <li><strong>Sharp pain, point tenderness on bone, swelling, or anything that changes how you walk:</strong> red. Stop running. Physio before any return.</li>
+      <li><strong>Under 5 hours sleep:</strong> downgrade quality to easy. At 6:30 on a normal night you have no buffer.</li>
+      <li><strong>Low motivation plus general aches for 3+ days:</strong> take an unplanned deload. It costs a week. Pushing through costs the block.</li>
+    </ul></div>
+    <div class="n-card"><h3>Session Signals</h3><ul>
+      <li><strong>Easy pace dropping 15+ sec/km at the same HR across a week:</strong> fatigue is accumulating. Deload, or drop the next quality session.</li>
+      <li><strong>Cannot hold T-pace:</strong> slow by 8 sec/km and call it sub-threshold. A missed target is not a failed session.</li>
+      <li><strong>Cannot hold MP twice running:</strong> the target is wrong, not you. Move to Goal B pace of 7:07/km.</li>
+      <li><strong>Three poor quality sessions in a row:</strong> mandatory deload. This is not a judgement call.</li>
+      <li><strong>Week 16 peak long run falls apart:</strong> race for Goal B at 7:07/km, and treat sub-5:00 as the win it would be. That is still 17 minutes faster than your April marathon.</li>
+    </ul></div>
+    <div class="n-card"><h3>Missed Sessions</h3>
+      <p>Never chase missed mileage and never stack. The next session is whatever was already planned, not the missed one bolted on.</p>
+      <ul>
+        <li><strong>Missed easy run:</strong> skip it. It is gone and it does not matter.</li>
+        <li><strong>Missed quality:</strong> shift one day, or skip. Never move it next to the long run.</li>
+        <li><strong>Missed long run:</strong> shift one or two days, or shorten by 25 to 30 percent if it is four or more days late.</li>
+        <li><strong>2 to 4 days off:</strong> return at 70 to 80 percent and skip the next quality session.</li>
+        <li><strong>5 to 7 days off:</strong> rebuild over five to seven days, quality returns in week two.</li>
+      </ul>
+      <p><strong>Exception:</strong> the Week 16 long run of 26km with 10km at MP is the one session worth rescheduling rather than dropping. Move it within its own week, and if the Saturday before it was missed too, run it without the pre-fatigue rather than stacking both. If it cannot happen in Week 16, run it no later than the Tuesday of Week 17 and cut that Sunday to 10km easy. Do not move it into Week 15.</p>
+    </div>
+    <div class="n-card"><h3>Race Week Illness</h3>
+      <div class="callout green"><p><strong>Mild cold, head only, no fever:</strong> race goes ahead.</p></div>
+      <div class="callout red"><p><strong>Chest, lungs, or fever:</strong> do not race. Marathon stress on a body fighting infection risks myocarditis. There will be other marathons.</p></div>
+      <div class="callout amber"><p><strong>Stomach bug 48+ hours out:</strong> if fluids have stayed down for 24 hours before the race, start. Otherwise do not.</p></div>
+    </div>
+  </div>
+
+</div>
+
+<!-- Bottom sheet - do not change -->
+<div class="sheet-overlay" id="sheetOverlay" onclick="closeSheet()"></div>
+<div class="bottom-sheet" id="bottomSheet">
+  <div class="sheet-handle"></div>
+  <div class="sheet-head">
+    <div class="sheet-type-badge" id="sheetBadge"></div>
+    <div class="sheet-title" id="sheetTitle"></div>
+    <div class="sheet-meta" id="sheetMeta"></div>
+  </div>
+  <div class="sheet-body" id="sheetBody"></div>
+  <button class="sheet-delete" id="sheetDelete" style="display:none" onclick="eaDeleteSession()">Remove session</button>
+  <button class="sheet-close" onclick="closeSheet()">Close</button>
+</div>
+<div class="save-bar hidden" id="saveBarEl">
+  <button class="save-btn" id="saveBtn" onclick="saveState()">Save changes</button>
+  <span class="save-status" id="saveStatus"></span>
+</div>
+
+<!-- Firebase - do not change CDN URLs or config -->
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+<script>
+(function(){
+  try{
+    const firebaseConfig={apiKey:"AIzaSyC5QoBcLCQR-YwDzLL9FSuHtYd2LbzSHDQ",authDomain:"runner-plan-host.firebaseapp.com",projectId:"runner-plan-host",storageBucket:"runner-plan-host.firebasestorage.app",messagingSenderId:"111197627239",appId:"1:111197627239:web:5d16ed974c66b9ec6a45c2"};
+    firebase.initializeApp(firebaseConfig);
+    const db=firebase.firestore();
+    const PLAN_ID=new URLSearchParams(window.location.search).get('plan')||"sheema-garda-2027-t4q8m";/* ← ATHLETE DATA */
+    const COACH_VIEW=new URLSearchParams(window.location.search).get('coach')==='1';window.COACH_VIEW=COACH_VIEW;
+    window.fbSave=async function(s){if(COACH_VIEW)return;/* coach view never writes */await db.collection('plans').doc(PLAN_ID).set(s,{merge:true});};
+    window.fbRegister=async function(idx){if(COACH_VIEW)return;await db.collection('plans').doc(PLAN_ID).set({coachIndex:idx,coachIndexAt:Date.now()},{merge:true});};
+    window.fbLoad=async function(){const snap=await db.collection('plans').doc(PLAN_ID).get();return snap.exists?snap.data():null;};
+    window.dispatchEvent(new Event('firebaseReady'));
+  }catch(e){console.warn('Firebase unavailable:',e);var el=document.getElementById('saveStatus');if(el)el.textContent='Offline mode';}
+})();
+</script>
+
+<script>
+// ══════════════════════════════════════════════════
+// ← ATHLETE DATA: PLAN_DATA
+// Week object: {n, dates, phase, km, tag, desc, days[]}
+// Day object:  {d:'MON', sessions:[{t,title,sub,id,steps[],note}]}
+// t values:    'easy'|'quality'|'long'|'strength'|'rest'|'race'
+// Step prefix: 'w:'warmup 's:'set 'c:'cooldown 'r:'run 'e:'exercise 'n:'note
+// Phase keys:  'base'|'deload-base'|'threshold-ph'|'deload-threshold'|'specific'|'taper'|'race-wk'
+// Tag values:  ''|'Deload'|'PEAK'|'B-Race'|'Race Week'|'VO2 Bridge'
+// ══════════════════════════════════════════════════
+const PLAN_DATA = [{"n":1,"dates":"7–13 Dec","phase":"base","km":25,"tag":"","desc":"Settling week. Four run days instead of three, nothing longer than you have already done.","days":[{"d":"MON","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w1-mon-rest","steps":[],"note":""}]},{"d":"TUE","sessions":[{"t":"easy","title":"Easy 5km","sub":"HR 143–167","km":5,"steps":["r: 5km easy, HR 143–167, 8:00–8:50/km"],"note":"First week back on a structure. If anything feels tight in the hip flexor or the inside of the ankle, stop and note it.","id":"w1-tue"}]},{"d":"WED","sessions":[{"t":"easy","title":"Easy 6km + Strides","sub":"HR 143–167 · 6 × 20s","km":6,"steps":["r: 6km easy, HR 143–167, 8:00–8:50/km","s: 6 × 20s strides at 5K to 3K effort (5:40–6:00/km), full walk back"],"note":"Strides are 20 seconds of relaxed speed, not a sprint. They are here for tendon stiffness and economy at almost no metabolic cost.","id":"w1-wed"}]},{"d":"THU","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w1-thu-rest","steps":[],"note":""}]},{"d":"FRI","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w1-fri-rest","steps":[],"note":""}]},{"d":"SAT","sessions":[{"t":"easy","title":"Easy 4km","sub":"HR 143–167","km":4,"steps":["r: 4km easy, HR 143–167, 8:00–8:50/km"],"note":"Short for now. From Week 5 Saturday grows into a deliberate pre-fatigue run for Sunday.","id":"w1-sat"}]},{"d":"SUN","sessions":[{"t":"long","title":"Long Run 10km","sub":"HR 143–167 · HR capped","km":10,"steps":["r: 10km easy, HR 143–167 (hold at or under 167), 8:00–8:50/km","n: late-run drift above 167 at steady pace is normal, do not fight it"],"note":"Exactly your longest run of the last 30 days. Week 1 adds days, not distance.","id":"w1-sun"}]}]},{"n":2,"dates":"14–20 Dec","phase":"base","km":29,"tag":"","desc":"First structured quality of the block: a fartlek, which lets effort rather than a pace target do the work.","days":[{"d":"MON","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w2-mon-rest","steps":[],"note":""}]},{"d":"TUE","sessions":[{"t":"easy","title":"Easy 6km","sub":"HR 143–167","km":6,"steps":["r: 6km easy, HR 143–167, 8:00–8:50/km"],"id":"w2-tue","note":""}]},{"d":"WED","sessions":[{"t":"quality","title":"Fartlek 7km","sub":"8 × 1 min @ 6:30–6:50/km, 1 min float","km":7,"steps":["w: 3km easy, HR 143–167, 8:00–8:50/km","s: 8 × 1 min comfortably hard at 6:30–6:50/km (effort leads), 1 min easy float at 8:00–8:50/km between","c: 2km easy, HR 143–167, 8:00–8:50/km","n: effort-based, the pace band is a guide only. You should be able to run the last rep as fast as the first."],"note":"Deliberately the first quality session of the block. Effort-based work lets your legs find the intensity without a pace number pulling you past what six months of reduced running can absorb.","id":"w2-wed"}]},{"d":"THU","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w2-thu-rest","steps":[],"note":""}]},{"d":"FRI","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w2-fri-rest","steps":[],"note":""}]},{"d":"SAT","sessions":[{"t":"easy","title":"Easy 5km","sub":"HR 143–167","km":5,"steps":["r: 5km easy, HR 143–167, 8:00–8:50/km"],"id":"w2-sat","note":""}]},{"d":"SUN","sessions":[{"t":"long","title":"Long Run 11km","sub":"HR 143–167 · HR capped","km":11,"steps":["r: 11km easy, HR 143–167 (hold at or under 167), 8:00–8:50/km","n: late-run drift above 167 at steady pace is normal, do not fight it"],"id":"w2-sun","note":""}]}]},{"n":3,"dates":"21–27 Dec","phase":"base","km":31,"tag":"","desc":"Threshold introduced as a continuous block. Christmas week, so the long run stays modest.","days":[{"d":"MON","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w3-mon-rest","steps":[],"note":""}]},{"d":"TUE","sessions":[{"t":"easy","title":"Easy 6km","sub":"HR 143–167","km":6,"steps":["r: 6km easy, HR 143–167, 8:00–8:50/km"],"id":"w3-tue","note":""}]},{"d":"WED","sessions":[{"t":"quality","title":"Tempo 8km","sub":"12 min @ 7:02–7:08/km","km":8,"steps":["w: 3km easy, HR 143–167, 8:00–8:50/km","s: 12 min continuous at 7:02–7:08/km, HR 185–190","c: 3km easy, HR 143–167, 8:00–8:50/km","n: if HR is over 190 inside the first 5 min, slow by 8 sec/km (to 7:10–7:16/km) and call it sub-threshold"],"note":"Tier 1 threshold pace is set below your January 2026 half marathon fitness on purpose. You are not that athlete today, and the first tempo of a block is a calibration, not a test.","id":"w3-wed"}]},{"d":"THU","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w3-thu-rest","steps":[],"note":""}]},{"d":"FRI","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w3-fri-rest","steps":[],"note":""}]},{"d":"SAT","sessions":[{"t":"easy","title":"Easy 5km","sub":"HR 143–167","km":5,"steps":["r: 5km easy, HR 143–167, 8:00–8:50/km"],"id":"w3-sat","note":""}]},{"d":"SUN","sessions":[{"t":"long","title":"Long Run 12km","sub":"HR 143–167 · HR capped","km":12,"steps":["r: 12km easy, HR 143–167 (hold at or under 167), 8:00–8:50/km","n: late-run drift above 167 at steady pace is normal, do not fight it"],"id":"w3-sun","note":""}]}]},{"n":4,"dates":"28 Dec – 3 Jan","phase":"deload-base","km":25,"tag":"Deload","desc":"Deload across the new year. Volume down roughly 20 percent, intensity kept.","days":[{"d":"MON","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w4-mon-rest","steps":[],"note":""}]},{"d":"TUE","sessions":[{"t":"easy","title":"Easy 5km","sub":"HR 143–167","km":5,"steps":["r: 5km easy, HR 143–167, 8:00–8:50/km"],"id":"w4-tue","note":""}]},{"d":"WED","sessions":[{"t":"quality","title":"Short Tempo 6km","sub":"8 min @ 7:02–7:08/km","km":6,"steps":["w: 2.5km easy, HR 143–167, 8:00–8:50/km","s: 8 min continuous at 7:02–7:08/km, HR 185–190","c: 2.5km easy, HR 143–167, 8:00–8:50/km"],"note":"Deload cuts volume, never intensity. Dropping the quality session entirely is what flattens athletes in a deload week.","id":"w4-wed"}]},{"d":"THU","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w4-thu-rest","steps":[],"note":""}]},{"d":"FRI","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w4-fri-rest","steps":[],"note":""}]},{"d":"SAT","sessions":[{"t":"easy","title":"Easy 4km","sub":"HR 143–167","km":4,"steps":["r: 4km easy, HR 143–167, 8:00–8:50/km"],"id":"w4-sat","note":""}]},{"d":"SUN","sessions":[{"t":"long","title":"Long Run 10km","sub":"HR 143–167 · HR capped","km":10,"steps":["r: 10km easy, HR 143–167 (hold at or under 167), 8:00–8:50/km","n: late-run drift above 167 at steady pace is normal, do not fight it"],"id":"w4-sun","note":""}]}]},{"n":5,"dates":"4–10 Jan","phase":"threshold-ph","km":34,"tag":"","desc":"Threshold phase opens, and Saturday starts growing into a pre-fatigue run for Sunday.","days":[{"d":"MON","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w5-mon-rest","steps":[],"note":""}]},{"d":"TUE","sessions":[{"t":"easy","title":"Easy 7km","sub":"HR 143–167","km":7,"steps":["r: 7km easy, HR 143–167, 8:00–8:50/km"],"id":"w5-tue","note":""}]},{"d":"WED","sessions":[{"t":"quality","title":"Cruise Intervals 8km","sub":"4 × 5 min @ 6:54–7:00/km, 60s jog","km":8,"steps":["w: 2.5km easy, HR 143–167, 8:00–8:50/km","s: 4 × 5 min at 6:54–7:00/km, HR 185–190, 60s jog (8:50–9:30/km) between","c: 2.5km easy, HR 143–167, 8:00–8:50/km","n: the recovery is a jog, not a stop. Walking between reps means the pace is too fast."],"note":"Short recoveries keep lactate from fully clearing, so you accumulate more threshold time than a single continuous block of the same difficulty. Daniels, Billat and Seiler all converge on this.","id":"w5-wed"}]},{"d":"THU","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w5-thu-rest","steps":[],"note":""}]},{"d":"FRI","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w5-fri-rest","steps":[],"note":""}]},{"d":"SAT","sessions":[{"t":"easy","title":"Easy 6km","sub":"HR 143–167","km":6,"steps":["r: 6km easy, HR 143–167, 8:00–8:50/km"],"note":"Saturday grows from here. Its job is to put some fatigue in the legs before Sunday, so it has to stay genuinely easy. HR controls this run more than any other in the week.","id":"w5-sat"}]},{"d":"SUN","sessions":[{"t":"long","title":"Long Run 13km","sub":"HR 143–167 · HR capped","km":13,"steps":["r: 13km easy, HR 143–167 (hold at or under 167), 8:00–8:50/km","n: late-run drift above 167 at steady pace is normal, do not fight it"],"id":"w5-sun","note":""}]}]},{"n":6,"dates":"11–17 Jan","phase":"threshold-ph","km":37,"tag":"","desc":"First marathon pace contact. The long run carries the quality this week, so Wednesday stays easy.","days":[{"d":"MON","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w6-mon-rest","steps":[],"note":""}]},{"d":"TUE","sessions":[{"t":"easy","title":"Easy 7km","sub":"HR 143–167","km":7,"steps":["r: 7km easy, HR 143–167, 8:00–8:50/km"],"id":"w6-tue","note":""}]},{"d":"WED","sessions":[{"t":"easy","title":"Easy 9km + Strides","sub":"HR 143–167 · 6 × 20s","km":9,"steps":["r: 9km easy, HR 143–167, 8:00–8:50/km","s: 6 × 20s strides at 5K to 3K effort (5:40–6:00/km), full walk back"],"note":"No threshold session this week. One quality stimulus per week is the cap below 60km, and Sunday is it.","id":"w6-wed"}]},{"d":"THU","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w6-thu-rest","steps":[],"note":""}]},{"d":"FRI","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w6-fri-rest","steps":[],"note":""}]},{"d":"SAT","sessions":[{"t":"easy","title":"Easy 7km","sub":"HR 143–167","km":7,"steps":["r: 7km easy, HR 143–167, 8:00–8:50/km"],"id":"w6-sat","note":""}]},{"d":"SUN","sessions":[{"t":"long","title":"Long Run 14km + 3km MP","sub":"11km easy + 3km @ 6:58–7:04/km","km":14,"steps":["r: 11km easy, HR 143–167, 8:00–8:50/km","r: 3km at marathon pace 6:58–7:04/km, HR 168–184","c: walk 5 min, refuel within 30 min"],"note":"Your first marathon pace work of the block. Three kilometres at 6:58–7:04/km on tired legs at the end of a long run should feel controlled, almost easy. If it does not, that is useful information this early.","id":"w6-sun"}]}]},{"n":7,"dates":"18–24 Jan","phase":"threshold-ph","km":40,"tag":"","desc":"Hill reps. High aerobic intensity at low ground speed, which suits a runner managing tendon load.","days":[{"d":"MON","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w7-mon-rest","steps":[],"note":""}]},{"d":"TUE","sessions":[{"t":"easy","title":"Easy 8km","sub":"HR 143–167","km":8,"steps":["r: 8km easy, HR 143–167, 8:00–8:50/km"],"id":"w7-tue","note":""}]},{"d":"WED","sessions":[{"t":"quality","title":"Hill Reps 9km","sub":"8 × 60s uphill, jog down","km":9,"steps":["w: 3.5km easy to the hill, HR 143–167, 8:00–8:50/km","s: 8 × 60s uphill at 5K effort, HR 191–202 (pace is slower on the gradient, ignore it), jog down 90s (8:50–9:30/km)","c: 3km easy home, HR 143–167, 8:00–8:50/km","n: drop to 6 reps if the hip flexor speaks up. Uphill running loads it hard."],"note":"Hills reach threshold-to-VO2 intensity through gradient rather than speed, so impact forces stay lower than an equivalent flat session. The trade-off is hip flexor demand, which is why this is the only hill session in the block and why the rep count is capped.","id":"w7-wed"}]},{"d":"THU","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w7-thu-rest","steps":[],"note":""}]},{"d":"FRI","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w7-fri-rest","steps":[],"note":""}]},{"d":"SAT","sessions":[{"t":"easy","title":"Easy 8km","sub":"HR 143–167","km":8,"steps":["r: 8km easy, HR 143–167, 8:00–8:50/km"],"note":"Pre-fatigue run. Easy, HR at or under 167. Sunday is meant to start on legs that remember this.","id":"w7-sat"}]},{"d":"SUN","sessions":[{"t":"long","title":"Long Run 15km","sub":"HR 143–167 · HR capped","km":15,"steps":["r: 15km easy, HR 143–167 (hold at or under 167), 8:00–8:50/km","n: late-run drift above 167 at steady pace is normal, do not fight it"],"id":"w7-sun","note":""}]}]},{"n":8,"dates":"25–31 Jan","phase":"deload-threshold","km":30,"tag":"Deload","desc":"Deload with a 5K checkpoint. This is the number that resets your paces for the whole middle of the block.","days":[{"d":"MON","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w8-mon-rest","steps":[],"note":""}]},{"d":"TUE","sessions":[{"t":"easy","title":"Easy 6km","sub":"HR 143–167","km":6,"steps":["r: 6km easy, HR 143–167, 8:00–8:50/km"],"id":"w8-tue","note":""}]},{"d":"WED","sessions":[{"t":"quality","title":"5K Checkpoint 8km","sub":"5km time trial, maximal","km":8,"steps":["w: 2km easy, HR 143–167, 8:00–8:50/km, plus 4 × 20s strides at 5:40–6:00/km","s: 5km hard and even on a flat route or parkrun, expect 5:55–6:15/km, HR building to 191–202","c: 1km easy, HR 143–167, 8:00–8:50/km","n: record average HR and maximum HR. Both matter more than the time."],"note":"Placed in a deload week so you arrive fresh, and six weeks clear of Liverpool so it does not duplicate the B-race. The maximum HR you see here is the number that verifies or corrects the 210 this plan is built on.","id":"w8-wed"}]},{"d":"THU","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w8-thu-rest","steps":[],"note":""}]},{"d":"FRI","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w8-fri-rest","steps":[],"note":""}]},{"d":"SAT","sessions":[{"t":"easy","title":"Easy 5km","sub":"HR 143–167","km":5,"steps":["r: 5km easy, HR 143–167, 8:00–8:50/km"],"id":"w8-sat","note":""}]},{"d":"SUN","sessions":[{"t":"long","title":"Long Run 11km","sub":"HR 143–167 · HR capped","km":11,"steps":["r: 11km easy, HR 143–167 (hold at or under 167), 8:00–8:50/km","n: late-run drift above 167 at steady pace is normal, do not fight it"],"id":"w8-sun","note":""}]}]},{"n":9,"dates":"1–7 Feb","phase":"threshold-ph","km":42,"tag":"","desc":"Biggest week before Ramadan. An 8km Saturday into a 16km long run with 4km at marathon pace.","days":[{"d":"MON","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w9-mon-rest","steps":[],"note":""}]},{"d":"TUE","sessions":[{"t":"easy","title":"Easy 8km","sub":"HR 143–167","km":8,"steps":["r: 8km easy, HR 143–167, 8:00–8:50/km"],"id":"w9-tue","note":""}]},{"d":"WED","sessions":[{"t":"easy","title":"Easy 10km + Strides","sub":"HR 143–167 · 6 × 20s","km":10,"steps":["r: 10km easy, HR 143–167, 8:00–8:50/km","s: 6 × 20s strides at 5K to 3K effort (5:40–6:00/km), full walk back"],"id":"w9-wed","note":""}]},{"d":"THU","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w9-thu-rest","steps":[],"note":""}]},{"d":"FRI","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w9-fri-rest","steps":[],"note":""}]},{"d":"SAT","sessions":[{"t":"easy","title":"Easy 8km","sub":"HR 143–167","km":8,"steps":["r: 8km easy, HR 143–167, 8:00–8:50/km"],"id":"w9-sat","note":""}]},{"d":"SUN","sessions":[{"t":"long","title":"Long Run 16km + 4km MP","sub":"12km easy + 4km @ 6:58–7:04/km","km":16,"steps":["r: 12km easy, HR 143–167, 8:00–8:50/km","r: 4km at marathon pace 6:58–7:04/km, HR 168–184","c: walk 5 min, refuel within 30 min"],"note":"Last long run before fasting begins. Run the MP block on what the Week 8 checkpoint told you, not on the original 7:01 if the checkpoint moved it.","id":"w9-sun"}]}]},{"n":10,"dates":"8–14 Feb","phase":"deload-threshold","km":31,"tag":"Deload","desc":"Ramadan week 1. Planned deload. The first week of fasting is the hardest and you are not meant to train through it. Not fasting this week? See Ramadan in the Decisions tab.","days":[{"d":"MON","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w10-mon-rest","steps":[],"note":""}]},{"d":"TUE","sessions":[{"t":"easy","title":"Easy 6km","sub":"HR 143–167","km":6,"steps":["r: 6km easy, HR 143–167, 8:00–8:50/km"],"note":"Run close to iftar so you rehydrate and refuel immediately afterwards, or 90 to 120 min after iftar if the evening works better.","id":"w10-tue"}]},{"d":"WED","sessions":[{"t":"easy","title":"Easy 7km + Strides","sub":"HR 143–167 · 6 × 20s","km":7,"steps":["r: 7km easy, HR 143–167, 8:00–8:50/km","s: 6 × 20s strides at 5K to 3K effort (5:40–6:00/km), full walk back"],"note":"No threshold work this week by design. Week 1 of Ramadan is an adaptation week, not a training week.","id":"w10-wed"}]},{"d":"THU","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w10-thu-rest","steps":[],"note":""}]},{"d":"FRI","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w10-fri-rest","steps":[],"note":""}]},{"d":"SAT","sessions":[{"t":"easy","title":"Easy 5km","sub":"HR 143–167","km":5,"steps":["r: 5km easy, HR 143–167, 8:00–8:50/km"],"id":"w10-sat","note":""}]},{"d":"SUN","sessions":[{"t":"long","title":"Long Run 13km","sub":"HR 143–167 · HR capped","km":13,"steps":["r: 13km easy, HR 143–167 (hold at or under 167), 8:00–8:50/km","n: late-run drift above 167 at steady pace is normal, do not fight it"],"note":"Move this to whichever slot works around the fast. A 13km easy run after iftar is entirely doable, a 13km run at 4pm on day five of fasting is not.","id":"w10-sun"}]}]},{"n":11,"dates":"15–21 Feb","phase":"threshold-ph","km":38,"tag":"","desc":"Ramadan week 2. You should be adapted by now. Marathon pace returns inside a 17km long run, post-iftar. Not fasting this week? See Ramadan in the Decisions tab.","days":[{"d":"MON","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w11-mon-rest","steps":[],"note":""}]},{"d":"TUE","sessions":[{"t":"easy","title":"Easy 7km","sub":"HR 143–167","km":7,"steps":["r: 7km easy, HR 143–167, 8:00–8:50/km"],"id":"w11-tue","note":""}]},{"d":"WED","sessions":[{"t":"easy","title":"Easy 8km + Strides","sub":"HR 143–167 · 6 × 20s","km":8,"steps":["r: 8km easy, HR 143–167, 8:00–8:50/km","s: 6 × 20s strides at 5K to 3K effort (5:40–6:00/km), full walk back"],"id":"w11-wed","note":""}]},{"d":"THU","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w11-thu-rest","steps":[],"note":""}]},{"d":"FRI","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w11-fri-rest","steps":[],"note":""}]},{"d":"SAT","sessions":[{"t":"easy","title":"Easy 6km","sub":"HR 143–167","km":6,"steps":["r: 6km easy, HR 143–167, 8:00–8:50/km"],"id":"w11-sat","note":""}]},{"d":"SUN","sessions":[{"t":"long","title":"Long Run 17km + 5km MP","sub":"12km easy + 5km @ 6:58–7:04/km","km":17,"steps":["r: 12km easy, HR 143–167, 8:00–8:50/km","r: 5km at marathon pace 6:58–7:04/km, HR 168–184","c: walk 5 min, refuel within 30 min"],"note":"Run this after iftar with fluid and carbohydrate on board. Marathon pace in a fasted, dehydrated state is not the same session and will read falsely slow. If the evening slot cannot fit about 2h15, cut easy kilometres and keep the MP block.","id":"w11-sun"}]}]},{"n":12,"dates":"22–28 Feb","phase":"threshold-ph","km":40,"tag":"","desc":"Ramadan week 3, usually the best-adapted week. Marathon pace steps to 6km inside the long run. Not fasting this week? See Ramadan in the Decisions tab.","days":[{"d":"MON","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w12-mon-rest","steps":[],"note":""}]},{"d":"TUE","sessions":[{"t":"easy","title":"Easy 7km","sub":"HR 143–167","km":7,"steps":["r: 7km easy, HR 143–167, 8:00–8:50/km"],"id":"w12-tue","note":""}]},{"d":"WED","sessions":[{"t":"easy","title":"Easy 9km + Strides","sub":"HR 143–167 · 6 × 20s","km":9,"steps":["r: 9km easy, HR 143–167, 8:00–8:50/km","s: 6 × 20s strides at 5K to 3K effort (5:40–6:00/km), full walk back"],"note":"No threshold session this week. Sunday's marathon pace block is the quality.","id":"w12-wed"}]},{"d":"THU","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w12-thu-rest","steps":[],"note":""}]},{"d":"FRI","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w12-fri-rest","steps":[],"note":""}]},{"d":"SAT","sessions":[{"t":"easy","title":"Easy 6km","sub":"HR 143–167","km":6,"steps":["r: 6km easy, HR 143–167, 8:00–8:50/km"],"id":"w12-sat","note":""}]},{"d":"SUN","sessions":[{"t":"long","title":"Long Run 18km + 6km MP","sub":"12km easy + 6km @ 6:58–7:04/km","km":18,"steps":["r: 12km easy, HR 143–167, 8:00–8:50/km","r: 6km at marathon pace 6:58–7:04/km, HR 168–184","c: walk 5 min, refuel within 30 min"],"note":"Longest run before Liverpool. Post-iftar and fluid-led. Same rule as last week: if time is short, cut easy kilometres, never the MP block.","id":"w12-sun"}]}]},{"n":13,"dates":"1–7 Mar","phase":"deload-threshold","km":32,"tag":"Deload","desc":"Ramadan week 4 into Eid. Deload, and the start of the run-in to Liverpool. Not fasting this week? See Ramadan in the Decisions tab.","days":[{"d":"MON","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w13-mon-rest","steps":[],"note":""}]},{"d":"TUE","sessions":[{"t":"easy","title":"Easy 6km","sub":"HR 143–167","km":6,"steps":["r: 6km easy, HR 143–167, 8:00–8:50/km"],"id":"w13-tue","note":""}]},{"d":"WED","sessions":[{"t":"easy","title":"Easy 7km + Strides","sub":"HR 143–167 · 4 × 20s","km":7,"steps":["r: 7km easy, HR 143–167, 8:00–8:50/km","s: 4 × 20s strides at 5K to 3K effort (5:40–6:00/km), full walk back"],"note":"Strides only. Fatigue from four weeks of disrupted sleep is cumulative even when the running has gone well.","id":"w13-wed"}]},{"d":"THU","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w13-thu-rest","steps":[],"note":""}]},{"d":"FRI","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w13-fri-rest","steps":[],"note":""}]},{"d":"SAT","sessions":[{"t":"easy","title":"Easy 5km","sub":"HR 143–167","km":5,"steps":["r: 5km easy, HR 143–167, 8:00–8:50/km"],"id":"w13-sat","note":""}]},{"d":"SUN","sessions":[{"t":"long","title":"Long Run 14km","sub":"HR 143–167 · HR capped","km":14,"steps":["r: 14km easy, HR 143–167 (hold at or under 167), 8:00–8:50/km","n: late-run drift above 167 at steady pace is normal, do not fight it"],"note":"Eid falls around now. If the day is full, move this run or shorten it by a third. Do not chase it later in the week.","id":"w13-sun"}]}]},{"n":14,"dates":"8–14 Mar","phase":"specific","km":39,"tag":"B-Race","desc":"Liverpool Half Marathon. Run as a strong controlled effort, not a maximal one, six days after Ramadan ends.","days":[{"d":"MON","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w14-mon-rest","steps":[],"note":""}]},{"d":"TUE","sessions":[{"t":"easy","title":"Easy 6km","sub":"HR 143–167","km":6,"steps":["r: 6km easy, HR 143–167, 8:00–8:50/km"],"id":"w14-tue","note":""}]},{"d":"WED","sessions":[{"t":"easy","title":"Easy 6km + Strides","sub":"HR 143–167 · 4 × 20s","km":6,"steps":["r: 6km easy, HR 143–167, 8:00–8:50/km","s: 4 × 20s strides at 5K to 3K effort (5:40–6:00/km), full walk back"],"id":"w14-wed","note":""}]},{"d":"THU","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w14-thu-rest","steps":[],"note":""}]},{"d":"FRI","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w14-fri-rest","steps":[],"note":""}]},{"d":"SAT","sessions":[{"t":"easy","title":"Shakeout 4km","sub":"HR <143 · legs only","km":4,"steps":["r: 4km very easy, HR under 143, 8:50–9:30/km","s: 3 × 20s relaxed strides (5:40–6:00/km)"],"note":"Day before the half. Legs only.","id":"w14-sat"}]},{"d":"SUN","sessions":[{"t":"race","title":"Liverpool Half Marathon","sub":"21.1km · controlled, 92–94 percent","km":23,"steps":["w: 2km easy, HR 143–167, 8:00–8:50/km, plus 3 × 20s strides at 5:40–6:00/km","r: 21.1km at controlled hard effort, about 6:55–7:10/km, not a grid-it-out PB attempt","n: first 4km at 7:05–7:10/km, then settle into what the day gives","n: practise the full gel protocol, this is a dress rehearsal as much as a test"],"note":"Run at roughly 92 to 94 percent, not flat out. Two reasons: you are six days out of a month of fasting and still rebuilding hydration and glycogen, and Week 16 has to carry the peak long run. A maximal half here costs you that session.","id":"w14-sun"}]}]},{"n":15,"dates":"15–21 Mar","phase":"specific","km":49,"tag":"","desc":"Specific phase. A 10km Saturday into a 24km long run with 8km at marathon pace.","days":[{"d":"MON","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w15-mon-rest","steps":[],"note":""}]},{"d":"TUE","sessions":[{"t":"easy","title":"Easy 7km","sub":"HR 143–167","km":7,"steps":["r: 7km easy, HR 143–167, 8:00–8:50/km"],"note":"Recovery-oriented. If anything from Liverpool is still there on Tuesday, run shorter.","id":"w15-tue"}]},{"d":"WED","sessions":[{"t":"easy","title":"Easy 8km + Strides","sub":"HR 143–167 · 6 × 20s","km":8,"steps":["r: 8km easy, HR 143–167, 8:00–8:50/km","s: 6 × 20s strides at 5K to 3K effort (5:40–6:00/km), full walk back"],"id":"w15-wed","note":""}]},{"d":"THU","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w15-thu-rest","steps":[],"note":""}]},{"d":"FRI","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w15-fri-rest","steps":[],"note":""}]},{"d":"SAT","sessions":[{"t":"easy","title":"Easy 10km","sub":"HR 143–167","km":10,"steps":["r: 10km easy, HR 143–167, 8:00–8:50/km"],"note":"Pre-fatigue for Sunday, six days after Liverpool. If anything from the race is still sore, run 6km and leave it there.","id":"w15-sat"}]},{"d":"SUN","sessions":[{"t":"long","title":"Long Run 24km + 8km MP","sub":"16km easy + 8km @ 6:58–7:04/km","km":24,"steps":["r: 16km easy, HR 143–167, 8:00–8:50/km","r: 8km at marathon pace 6:58–7:04/km, HR 168–184","n: optional: 30 to 40 min easy elliptical straight after, HR 143–167, gels still every 30 min","c: walk 5 min, refuel within 30 min"],"note":"Recalibrate the MP target from the Liverpool result before you run this. The Decisions tab has the table. About three hours.","id":"w15-sun"}]}]},{"n":16,"dates":"22–28 Mar","phase":"specific","km":56,"tag":"PEAK","desc":"Peak week. Saturday 12km into Sunday 26km with 10km at marathon pace, about five hours of running across two days.","days":[{"d":"MON","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w16-mon-rest","steps":[],"note":""}]},{"d":"TUE","sessions":[{"t":"easy","title":"Easy 8km","sub":"HR 143–167","km":8,"steps":["r: 8km easy, HR 143–167, 8:00–8:50/km"],"id":"w16-tue","note":""}]},{"d":"WED","sessions":[{"t":"easy","title":"Easy 10km + Strides","sub":"HR 143–167 · 6 × 20s","km":10,"steps":["r: 10km easy, HR 143–167, 8:00–8:50/km","s: 6 × 20s strides at 5K to 3K effort (5:40–6:00/km), full walk back"],"note":"Resist adding a threshold session here. Sunday is the peak session and it needs everything you have.","id":"w16-wed"}]},{"d":"THU","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w16-thu-rest","steps":[],"note":""}]},{"d":"FRI","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w16-fri-rest","steps":[],"note":""}]},{"d":"SAT","sessions":[{"t":"easy","title":"Easy 12km","sub":"HR 143–167","km":12,"steps":["r: 12km easy, HR 143–167, 8:00–8:50/km"],"note":"The first half of the biggest weekend in the block. Easy, HR at or under 167, and eat that evening as you would before a race. If the hip flexor or inner ankle is talking by the end, Sunday drops to 22km and the MP block stays.","id":"w16-sat"}]},{"d":"SUN","sessions":[{"t":"long","title":"Long Run 26km + 10km MP","sub":"16km easy + 10km @ 6:58–7:04/km","km":26,"steps":["r: 16km easy, HR 143–167, 8:00–8:50/km","r: 10km at marathon pace 6:58–7:04/km, HR 168–184","n: optional: 30 to 40 min easy elliptical straight after, HR 143–167, gels still every 30 min","c: walk 5 min, refuel within 30 min"],"note":"About three hours twenty. Full race kit, full gel protocol, race morning breakfast, race shoes. The last 70 minutes are at race pace on legs that ran 12km yesterday, the closest training gets to km 30 onwards at Garda. Rehearse your km 30 to 42 plan inside the MP block.","id":"w16-sun"}]}]},{"n":17,"dates":"29 Mar – 4 Apr","phase":"taper","km":30,"tag":"","desc":"Taper. Volume down to roughly 60 percent of peak, marathon pace kept sharp.","days":[{"d":"MON","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w17-mon-rest","steps":[],"note":""}]},{"d":"TUE","sessions":[{"t":"easy","title":"Easy 6km","sub":"HR 143–167","km":6,"steps":["r: 6km easy, HR 143–167, 8:00–8:50/km"],"id":"w17-tue","note":""}]},{"d":"WED","sessions":[{"t":"easy","title":"Easy 7km + Strides","sub":"HR 143–167 · 4 × 20s","km":7,"steps":["r: 7km easy, HR 143–167, 8:00–8:50/km","s: 4 × 20s strides at 5K to 3K effort (5:40–6:00/km), full walk back"],"id":"w17-wed","note":""}]},{"d":"THU","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w17-thu-rest","steps":[],"note":""}]},{"d":"FRI","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w17-fri-rest","steps":[],"note":""}]},{"d":"SAT","sessions":[{"t":"easy","title":"Easy 4km","sub":"HR 143–167","km":4,"steps":["r: 4km easy, HR 143–167, 8:00–8:50/km"],"id":"w17-sat","note":""}]},{"d":"SUN","sessions":[{"t":"long","title":"Long Run 13km + 5km MP","sub":"8km easy + 5km @ 6:58–7:04/km","km":13,"steps":["r: 8km easy, HR 143–167, 8:00–8:50/km","r: 5km at marathon pace 6:58–7:04/km, HR 168–184","c: walk 5 min, refuel within 30 min"],"note":"Final dress rehearsal. Race kit, race breakfast, race shoes, two gels. The 5km at MP should feel easy. If it does not, the taper is working and the legs are still flat.","id":"w17-sun"}]}]},{"n":18,"dates":"5–11 Apr","phase":"race-wk","km":57,"tag":"Race Week","desc":"Race week. Lake Garda Marathon on Sunday 11 April.","days":[{"d":"MON","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w18-mon-rest","steps":[],"note":""}]},{"d":"TUE","sessions":[{"t":"easy","title":"Easy 6km + Strides","sub":"HR 143–167 · 4 × 20s","km":6,"steps":["r: 6km easy, HR 143–167, 8:00–8:50/km","s: 4 × 20s strides at 5K to 3K effort (5:40–6:00/km), full walk back"],"note":"Last touch of speed. Short, relaxed, nothing that leaves a mark.","id":"w18-tue"}]},{"d":"WED","sessions":[{"t":"easy","title":"Easy 5km","sub":"HR 143–167","km":5,"steps":["r: 5km easy, HR 143–167, 8:00–8:50/km"],"note":"Last real run. Everything after this is housekeeping.","id":"w18-wed"}]},{"d":"THU","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w18-thu-rest","steps":[],"note":""}]},{"d":"FRI","sessions":[{"t":"rest","title":"Rest","sub":"","id":"w18-fri-rest","steps":[],"note":""}]},{"d":"SAT","sessions":[{"t":"easy","title":"Shakeout 4km","sub":"HR <143 · legs only","km":4,"steps":["r: 4km very easy, HR under 143, 8:50–9:30/km","s: 3 × 20s relaxed strides (5:40–6:00/km)"],"note":"Travel day most likely. Twenty minutes of jogging and three strides is the whole job.","id":"w18-sat"}]},{"d":"SUN","sessions":[{"t":"race","title":"Lake Garda Marathon","sub":"42.2km · three-phase progressive","km":42.2,"steps":["r: km 0–5 at 7:12–7:16/km, let the adrenaline settle","r: km 5–30 at 7:00–7:06/km, lock the rhythm","r: km 30–42.2 at 6:51–6:57/km or faster, this is where the block gets spent","n: gel every 30 min from 0:20. The one at km 28 is the one that decides the race.","n: halfway should read about 2:29. That is correct. Do not accelerate."],"note":"The first 5km being about 11 seconds per km slower than target is the entire plan, not a concession.","id":"w18-sun"}]}]}];
+
+// ══════════════════════════════════════════════════
+// DO NOT CHANGE anything below this line
+// ══════════════════════════════════════════════════
+const TYPE_META={easy:{label:'Easy Run',dotColor:'var(--easy-col)',badgeColor:'rgba(88,166,255,0.15)',badgeText:'#58a6ff'},quality:{label:'Quality',dotColor:'var(--quality-col)',badgeColor:'rgba(240,136,62,0.18)',badgeText:'#f0883e'},long:{label:'Long Run',dotColor:'var(--longrun-col)',badgeColor:'rgba(139,92,246,0.15)',badgeText:'#8b5cf6'},strength:{label:'Strength',dotColor:'var(--strength-col)',badgeColor:'rgba(63,185,80,0.15)',badgeText:'#3fb950'},rest:{label:'Rest',dotColor:'var(--dim)',badgeColor:'rgba(125,133,144,0.12)',badgeText:'#7d8590'},race:{label:'Race',dotColor:'var(--race-col)',badgeColor:'rgba(248,81,73,0.18)',badgeText:'#f85149'}};
+const STEP_KIND={w:{label:'Warm-up',barClass:'w'},s:{label:'Set',barClass:'s'},c:{label:'Cool-down',barClass:'c'},r:{label:'Run',barClass:'r'},e:{label:'',barClass:'e'},n:{label:'Note',barClass:'n'}};
+let planState={};
+PLAN_DATA.forEach((wk,i)=>{const wid='wk'+(i+1);planState[wid]={};wk.days.forEach(d=>{planState[wid][d.d]=d.sessions.map(s=>s.id);});});
+let completionState={};
+let stravaActivityMap={}; // sid -> Strava activity ID; populated in boot() only if the webhook has stored any
+function markDirty(){const b=document.getElementById('saveBarEl');if(b)b.classList.remove('hidden');}
+const SESSION_MAP={};
+PLAN_DATA.forEach(wk=>wk.days.forEach(d=>d.sessions.forEach(s=>{SESSION_MAP[s.id]=s;})));
+let CUSTOM_SESSIONS={},SESSION_OVERRIDES={};
+
+function navigateToWeek(idx){
+  const wk=PLAN_DATA[idx];if(!wk)return;
+  let cp='base';
+  if(wk.phase.includes('threshold'))cp='threshold-ph';
+  else if(wk.phase==='specific')cp='specific';
+  else if(wk.phase==='taper'||wk.phase==='race-wk')cp='taper';
+  if(!document.getElementById('panel-plan').classList.contains('active'))switchTab('plan',document.querySelector('.tab-btn'));
+  const chip=document.querySelector(`.phase-chip.${cp}`);
+  if(chip){document.querySelectorAll('.phase-chip').forEach(c=>c.classList.remove('active'));chip.classList.add('active');renderPlanForPhase(cp);}
+  const wid='wk'+(idx+1);
+  setTimeout(()=>{const card=document.querySelector(`.week-card[data-week="${wid}"]`);if(card){const body=card.querySelector('.week-body');if(body)body.style.display='block';card.classList.add('open');card.scrollIntoView({behavior:'smooth',block:'start'});}},60);
+}
+
+// ← ATHLETE DATA: VOL_DATA and maxKm
+const VOL_DATA=[{"km":25,"phase":"base"},{"km":29,"phase":"base"},{"km":31,"phase":"base"},{"km":25,"phase":"deload-base"},{"km":34,"phase":"threshold-ph"},{"km":37,"phase":"threshold-ph"},{"km":40,"phase":"threshold-ph"},{"km":30,"phase":"deload-threshold"},{"km":42,"phase":"threshold-ph"},{"km":31,"phase":"deload-threshold"},{"km":38,"phase":"threshold-ph"},{"km":40,"phase":"threshold-ph"},{"km":32,"phase":"deload-threshold"},{"km":39,"phase":"specific"},{"km":49,"phase":"specific"},{"km":56,"phase":"specific"},{"km":30,"phase":"taper"},{"km":57,"phase":"race-wk"}];
+const maxKm=57;
+const PHASE_RGB={'base':'63,185,80','deload-base':'63,185,80','threshold-ph':'240,136,62','deload-threshold':'240,136,62','specific':'227,179,65','taper':'188,140,255','race-wk':'248,81,73'};
+const chart=document.getElementById('volChart');
+VOL_DATA.forEach((w,i)=>{
+  const h=Math.max(6,(w.km/maxKm)*100),isD=w.phase.includes('deload'),rgb=PHASE_RGB[w.phase]||'139,148,158';
+  const wrap=document.createElement('div');wrap.className='vol-bar-wrap';wrap.title=`Week ${i+1} · ${w.km}km`;wrap.onclick=()=>navigateToWeek(i);
+  const bar=document.createElement('div');bar.className='vol-bar';bar.style.height=h+'%';bar.style.background=`rgba(${rgb},${isD?0.55:1})`;
+  const lbl=document.createElement('span');lbl.className='vol-wk-label';
+  if(i===0)lbl.textContent='Wk 1';if(i===VOL_DATA.length-1)lbl.textContent='Wk '+VOL_DATA.length;
+  wrap.appendChild(bar);wrap.appendChild(lbl);chart.appendChild(wrap);
+});
+
+function renderOneCard(sid,wid,day,idx){
+  const s=SESSION_MAP[sid];if(!s)return'';
+  const comp=completionState[sid]||null,cc=comp==='done'?' is-done':comp==='skipped'?' is-skipped':'',bc=comp?' '+comp:'',bt=comp==='done'?'✓':comp==='skipped'?'✕':'';
+  const B={easy:'E',quality:'Q',long:'LR',strength:'ST',rest:'·',race:'!'};
+  return `<div class="session-card type-${s.t}${cc}" data-session-id="${sid}" data-week="${wid}" data-day="${day}" data-idx="${idx}" onclick="openSheet('${sid}')" draggable="true"><div class="sc-badge">${B[s.t]||s.t.substring(0,2).toUpperCase()}</div><div class="sc-info"><div class="sc-title">${s.title}${sid.startsWith('custom-')?'<span class=\"ea-ntag\">New</span>':SESSION_OVERRIDES[sid]?'<span class=\"ea-etag\">Edited</span>':''}</div>${s.sub?`<div class="sc-sub">${s.sub}</div>`:''}</div>${s.t!=='rest'?`<button class=\"session-edit-btn\" onclick=\"eaOpenEdit('${sid}',event)\" aria-label=\"Edit session\">✎</button>`:''}<button class="completion-btn${bc}" data-sid="${sid}" onclick="toggleCompletion('${sid}',event)">${bt}</button></div>`;
+}
+function renderDayRow(day,wid,sids){
+  const real=sids.filter(s=>{const x=SESSION_MAP[s];return x&&x.t!=='rest';});
+  if(!real.length)return`<div class="day-row"><div class="day-label">${day}</div><div class="session-slot rest-slot" data-week="${wid}" data-day="${day}" data-rest="true"><div class="rest-indicator"><div class="rest-dot"></div><span class="rest-label">Rest · Full recovery</span></div></div></div>`;
+  return`<div class="day-row"><div class="day-label">${day}</div><div class="session-slot" data-week="${wid}" data-day="${day}"><span class="drop-hint swap">↔ Swap</span><span class="drop-hint stack">+ Stack</span>${real.map((s,i)=>renderOneCard(s,wid,day,i)).join('')}</div></div>`;
+}
+function getWeekTag(wk){if(!wk.tag)return'';const m={'Deload':'<span class="wtag wtag-deload">Deload</span>','PEAK':'<span class="wtag wtag-peak">Peak</span>','B-Race':'<span class="wtag wtag-brace">B-Race</span>','Race Week':'<span class="wtag wtag-race">Race Week</span>','VO2 Bridge':'<span class="wtag wtag-bridge">VO2 Bridge</span>'};return m[wk.tag]||`<span class="wtag">${wk.tag}</span>`;}
+function renderWeek(wk,i){
+  const wid='wk'+(i+1);
+  const dh=wk.days.map(d=>renderDayRow(d.d,wid,(planState[wid]&&planState[wid][d.d])||d.sessions.map(s=>s.id))).join('');
+  return`<div class="week-card phase-${wk.phase}" data-week="${wid}" data-phase="${wk.phase}"><div class="week-bg-num">W${String(wk.n).padStart(2,'0')}</div><div class="week-header" onclick="toggleWeek(this)"><div class="week-h-left"><div class="week-num-row">Week ${wk.n} ${getWeekTag(wk)} <span class="week-dates">${wk.dates}</span></div><div class="week-desc">${wk.desc}</div></div><div class="week-h-right"><div style="display:flex;flex-direction:column;align-items:flex-end;gap:3px"><div id="compl-${wid}" class="week-compl"></div><div style="display:flex;align-items:baseline;gap:3px"><div class="week-km-big">${wk.km}</div><div class="week-km-lbl">km</div></div></div><button class="ea-add-btn" onclick="eaOpenAdd('${wid}',event)" aria-label="Add session to week">+</button><div class="week-chevron">▾</div></div><div class="wk-prog-wrap"><div class="wk-prog-labels"><span class="wk-prog-done" id="wkprog-done-${wid}">0km done</span><span class="wk-prog-total" id="wkprog-total-${wid}">- km running</span></div><div class="wk-prog-track"><div class="wk-prog-fill" id="wkprog-${wid}"></div></div></div></div><div class="week-body" style="display:none" data-week="${wid}">${dh}</div></div>`;
+}
+const PHASE_MAP={'base':['base','deload-base'],'threshold-ph':['threshold-ph','deload-threshold'],'specific':['specific'],'taper':['taper','race-wk']};
+let currentPhase='base';
+function renderPlanForPhase(ph){
+  currentPhase=ph;const wl=document.getElementById('week-list');const phases=PHASE_MAP[ph]||[ph];
+  wl.innerHTML=PLAN_DATA.map((wk,i)=>phases.includes(wk.phase)?renderWeek(wk,i):'').join('');
+  initDragDrop();markCurrentWeek();PLAN_DATA.forEach((wk,i)=>{if(phases.includes(wk.phase))updateWeekCompletion('wk'+(i+1));});
+}
+window.filterPhase=function(ph,btn){document.querySelectorAll('.phase-chip').forEach(c=>c.classList.remove('active'));btn.classList.add('active');renderPlanForPhase(ph);};
+window.toggleWeek=function(hdr){const card=hdr.parentElement,body=card.querySelector('.week-body'),open=body.style.display==='block';body.style.display=open?'none':'block';card.classList.toggle('open',!open);};
+
+// ← ATHLETE DATA: DATES array: one ['YYYY-MM-DD','YYYY-MM-DD'] per week
+const DATES=[["2026-12-07","2026-12-13"],["2026-12-14","2026-12-20"],["2026-12-21","2026-12-27"],["2026-12-28","2027-01-03"],["2027-01-04","2027-01-10"],["2027-01-11","2027-01-17"],["2027-01-18","2027-01-24"],["2027-01-25","2027-01-31"],["2027-02-01","2027-02-07"],["2027-02-08","2027-02-14"],["2027-02-15","2027-02-21"],["2027-02-22","2027-02-28"],["2027-03-01","2027-03-07"],["2027-03-08","2027-03-14"],["2027-03-15","2027-03-21"],["2027-03-22","2027-03-28"],["2027-03-29","2027-04-04"],["2027-04-05","2027-04-11"]];
+const COACH_META={"athlete_name":"Sheema","race_name":"Lake Garda Marathon","race_date_display":"Sun 11 Apr 2027","race_datetime":"2027-04-11T09:00:00","plan_id":"sheema-garda-2027-t4q8m"};
+/* Coach dashboard registration: the plan writes a compact copy of its own schedule into its
+   Firebase doc (field coachIndex) so the coach dashboard can list it and work out tracking.
+   Written once per device per schedule version; never written from the coach view. */
+function coachRegister(){try{if(window.COACH_VIEW||!window.fbRegister||!COACH_META.plan_id)return;
+  var weeks=PLAN_DATA.map(function(wk,i){var ss=[];wk.days.forEach(function(d){d.sessions.forEach(function(s){if(s.t==='rest')return;ss.push({id:s.id,d:d.d,t:s.t,title:s.title||'',km:(typeof s.km==='number'?s.km:null)});});});
+    return{n:wk.n,start:DATES[i]?DATES[i][0]:null,phase:wk.phase||'',tag:wk.tag||'',km:(typeof wk.km==='number'?wk.km:null),sessions:ss};});
+  var loc=window.location,url=/^https?:$/.test(loc.protocol)?loc.origin+loc.pathname:'';
+  var pq=new URLSearchParams(loc.search).get('plan');if(url&&pq)url+='?plan='+encodeURIComponent(pq);
+  var idx={v:1,athlete:COACH_META.athlete_name||'',race:COACH_META.race_name||'',race_date_display:COACH_META.race_date_display||'',race_datetime:COACH_META.race_datetime||'',plan_id:COACH_META.plan_id,url:url,weeks:weeks};
+  var sig=JSON.stringify(idx),key='coachIdx-'+COACH_META.plan_id;
+  try{if(localStorage.getItem(key)===sig)return;}catch(e){}
+  window.fbRegister(idx).then(function(){try{localStorage.setItem(key,sig);}catch(e){}}).catch(function(e){console.log('Coach registration skipped:',e);});
+}catch(e){console.log('Coach registration skipped:',e);}}
+window.addEventListener('firebaseReady',coachRegister);if(window.fbRegister)coachRegister();
+/* Coach view (?coach=1): read-only. fbSave is already a no-op; this hides the editing controls and shows a banner. */
+if(window.COACH_VIEW){document.addEventListener('DOMContentLoaded',function(){document.body.classList.add('coach-view');var b=document.createElement('div');b.className='coach-banner';b.textContent='Viewing as coach · read-only · nothing you tap here is saved';document.body.insertBefore(b,document.body.firstChild);});
+  document.addEventListener('dragstart',function(e){e.preventDefault();e.stopPropagation();},true);
+  document.addEventListener('touchstart',function(e){if(e.target&&e.target.tagName!=='CANVAS'&&e.target.closest&&e.target.closest('.session-card'))e.stopPropagation();},true);}
+function buildDateSessionMap(){const map={},dayNames=['MON','TUE','WED','THU','FRI','SAT','SUN'];PLAN_DATA.forEach((wk,i)=>{if(!DATES[i])return;const wid='wk'+(i+1);const weekStart=new Date(DATES[i][0]+'T12:00:00');wk.days.forEach(day=>{const offset=dayNames.indexOf(day.d);if(offset<0)return;const d=new Date(weekStart);d.setDate(d.getDate()+offset);const dateStr=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');/* local components — toISOString shifts a day for UTC+13 athletes */const dayIds=(planState[wid]&&planState[wid][day.d])||day.sessions.map(s=>s.id);/* planState first: sessions the athlete moved must map to their CURRENT day */const ids=dayIds.filter(id=>{const s=SESSION_MAP[id];return s&&['easy','quality','long','race'].includes(s.t);});if(ids.length)map[dateStr]=ids;});});return map;}
+function markCurrentWeek(){
+  const today=new Date();today.setHours(0,0,0,0);
+  DATES.forEach(([s,e],i)=>{const start=new Date(s),end=new Date(e);end.setHours(23,59,59,999);if(today>=start&&today<=end){const card=document.querySelector(`.week-card[data-week="wk${i+1}"]`);if(card){card.classList.add('current-week');const body=card.querySelector('.week-body');if(body)body.style.display='block';card.classList.add('open');setTimeout(()=>card.scrollIntoView({behavior:'smooth',block:'start'}),400);}}});
+}
+
+function realIds(a){return (a||[]).filter(function(id){var x=SESSION_MAP[id];return x&&x.t!=='rest';});}
+let dragCard=null,dragWeek=null,dragDay=null,dragIdx=null;
+function initDragDrop(){
+  document.querySelectorAll('.session-card').forEach(c=>{c.addEventListener('dragstart',onDragStart);c.addEventListener('dragend',onDragEnd);c.addEventListener('touchstart',onTouchStart,{passive:true});});
+  document.querySelectorAll('.session-slot,.rest-slot').forEach(s=>{s.addEventListener('dragover',onDragOver);s.addEventListener('dragleave',onDragLeave);s.addEventListener('drop',onDrop);});
+}
+function onDragStart(e){dragCard=e.currentTarget;dragWeek=dragCard.dataset.week;dragDay=dragCard.dataset.day;dragIdx=parseInt(dragCard.dataset.idx);setTimeout(()=>dragCard.classList.add('dragging'),0);e.dataTransfer.effectAllowed='move';}
+function onDragEnd(){dragCard&&dragCard.classList.remove('dragging');document.querySelectorAll('.session-slot').forEach(s=>s.classList.remove('drag-over-swap','drag-over-stack'));dragCard=null;}
+function onDragOver(e){e.preventDefault();if(!dragCard)return;const slot=e.currentTarget;if(slot.dataset.week!==dragWeek)return;slot.classList.remove('drag-over-swap','drag-over-stack');if(slot.dataset.rest==='true'||slot.classList.contains('empty')){slot.classList.add('drag-over-stack');}else{const r=slot.getBoundingClientRect();slot.classList.add(e.clientX<r.left+r.width/2?'drag-over-swap':'drag-over-stack');}}
+function onDragLeave(e){e.currentTarget.classList.remove('drag-over-swap','drag-over-stack');}
+function onDrop(e){
+  e.preventDefault();if(!dragCard)return;
+  const ts=e.currentTarget;ts.classList.remove('drag-over-swap','drag-over-stack');
+  if(ts.dataset.week!==dragWeek||ts.dataset.day===dragDay)return;
+  const wk=dragWeek,src=realIds(planState[wk][dragDay]),tgt=realIds(planState[wk][ts.dataset.day]);
+  const[moved]=src.splice(dragIdx,1);
+  const isEmpty=tgt.length===0||ts.dataset.rest==='true';
+  let doSwap=false;if(!isEmpty&&tgt.length>0){const r=ts.getBoundingClientRect();doSwap=e.clientX<r.left+r.width/2;}
+  if(doSwap&&tgt.length===1){const[sw]=tgt.splice(0,1);src.splice(dragIdx,0,sw);}
+  tgt.push(moved);planState[wk][dragDay]=src;planState[wk][ts.dataset.day]=tgt;
+  reRenderWeekBody(wk);markDirty();
+}
+function reRenderWeekBody(wid){
+  const body=document.querySelector(`.week-body[data-week="${wid}"]`);if(!body)return;
+  const wk=PLAN_DATA[parseInt(wid.replace('wk',''))-1];
+  body.innerHTML=wk.days.map(d=>renderDayRow(d.d,wid,(planState[wid]&&planState[wid][d.d])||d.sessions.map(s=>s.id))).join('');
+  body.querySelectorAll('.session-card').forEach(c=>{c.addEventListener('dragstart',onDragStart);c.addEventListener('dragend',onDragEnd);c.addEventListener('touchstart',onTouchStart,{passive:true});});
+  body.querySelectorAll('.session-slot').forEach(s=>{s.addEventListener('dragover',onDragOver);s.addEventListener('dragleave',onDragLeave);s.addEventListener('drop',onDrop);});
+  updateWeekCompletion(wid);
+}
+let touchGhost=null,touchSrcCard=null,touchSrcWeek=null,touchSrcDay=null,touchSrcIdx=null;
+function onTouchStart(e){touchSrcCard=e.currentTarget;touchSrcWeek=touchSrcCard.dataset.week;touchSrcDay=touchSrcCard.dataset.day;touchSrcIdx=parseInt(touchSrcCard.dataset.idx);}
+function onTouchMove(e){
+  if(!touchSrcCard)return;e.preventDefault();
+  if(!touchGhost){touchGhost=touchSrcCard.cloneNode(true);touchGhost.style.cssText=`position:fixed;opacity:0.75;pointer-events:none;z-index:999;width:${touchSrcCard.offsetWidth}px;transition:none;border-radius:8px`;document.body.appendChild(touchGhost);touchSrcCard.classList.add('dragging');}
+  const t=e.touches[0];touchGhost.style.left=(t.clientX-touchSrcCard.offsetWidth/2)+'px';touchGhost.style.top=(t.clientY-24)+'px';
+}
+function onTouchEnd(e){
+  if(!touchSrcCard)return;
+  if(touchGhost){
+    const t=e.changedTouches[0];touchGhost.style.display='none';const el=document.elementFromPoint(t.clientX,t.clientY);touchGhost.style.display='';
+    if(el){const ts=el.closest('.session-slot');if(ts&&ts.dataset.week===touchSrcWeek&&ts.dataset.day!==touchSrcDay){const wk=touchSrcWeek,src=realIds(planState[wk][touchSrcDay]),tgt=realIds(planState[wk][ts.dataset.day]);const[moved]=src.splice(touchSrcIdx,1);const isEmpty=tgt.length===0||ts.dataset.rest==='true';let doSwap=false;if(!isEmpty&&tgt.length>0){const r=ts.getBoundingClientRect();doSwap=t.clientX<(r.left+r.width/2);}if(doSwap&&tgt.length===1){const[sw]=tgt.splice(0,1);src.splice(touchSrcIdx,0,sw);}tgt.push(moved);planState[wk][touchSrcDay]=src;planState[wk][ts.dataset.day]=tgt;reRenderWeekBody(wk);markDirty();}}
+    document.body.removeChild(touchGhost);touchGhost=null;
+  }
+  touchSrcCard&&touchSrcCard.classList.remove('dragging');touchSrcCard=touchSrcWeek=touchSrcDay=touchSrcIdx=null;
+}
+document.addEventListener('touchmove',onTouchMove,{passive:false});
+document.addEventListener('touchend',onTouchEnd);
+
+window.toggleCompletion=function(sid,e){
+  if(window.COACH_VIEW){if(e&&e.stopPropagation)e.stopPropagation();return;}
+  e.stopPropagation();const cur=completionState[sid]||null,next=cur===null?'done':cur==='done'?'skipped':null;
+  completionState[sid]=next;
+  const card=document.querySelector(`.session-card[data-session-id="${sid}"]`),wid=card?card.dataset.week:null;
+  const btn=document.querySelector(`.completion-btn[data-sid="${sid}"]`);
+  if(btn){btn.className='completion-btn'+(next?' '+next:'');btn.textContent=next==='done'?'✓':next==='skipped'?'✕':'';}
+  if(card){card.classList.remove('is-done','is-skipped');if(next==='done')card.classList.add('is-done');if(next==='skipped')card.classList.add('is-skipped');}
+  if(wid)updateWeekCompletion(wid);markDirty();
+};
+function getSessionKm(s){if(!s||s.t==='rest'||s.t==='strength')return 0;if(typeof s.km==='number'&&s.km>0)return s.km;const td=(s.title||'').match(/·\s*(\d+(?:\.\d+)?)\s*km\b/i);if(td&&parseFloat(td[1])>=5)return parseFloat(td[1]);const ss=(s.sub||'').match(/^(\d+(?:\.\d+)?)\s*km/i);if(ss)return parseFloat(ss[1]);const sa=(s.sub||'').match(/(\d+(?:\.\d+)?)\s*km/i);if(sa)return parseFloat(sa[1]);return 0;}
+function getWeekRunProgress(wid){const wk=PLAN_DATA[parseInt(wid.replace('wk',''))-1];if(!wk)return{doneKm:0,totalKm:0,pct:0};let t=0,d=0;wk.days.forEach(dy=>{const ids=planState[wid]?(planState[wid][dy.d]||dy.sessions.map(s=>s.id)):dy.sessions.map(s=>s.id);ids.forEach(sid=>{const s=SESSION_MAP[sid];if(!s||s.t==='rest'||s.t==='strength')return;const km=getSessionKm(s);t+=km;if(completionState[sid]==='done')d+=km;});});const pct=t>0?Math.round((d/t)*100):0;return{doneKm:Math.round(d*10)/10,totalKm:Math.round(t*10)/10,pct};}
+function updateWeekProgress(wid){const fill=document.getElementById('wkprog-'+wid),de=document.getElementById('wkprog-done-'+wid),te=document.getElementById('wkprog-total-'+wid);if(!fill)return;const{doneKm,totalKm,pct}=getWeekRunProgress(wid);fill.style.width=pct+'%';fill.className='wk-prog-fill'+(pct===100?' pr-green':pct>=50?' pr-amber':pct>0?' pr-red':'');de.textContent=doneKm+'km done';de.style.color=pct===100?'var(--base)':pct>=50?'var(--specific)':pct>0?'var(--race-col)':'var(--dim)';te.textContent=totalKm+'km running';var big=document.querySelector('.week-card[data-week="'+wid+'"] .week-km-big');if(big)big.textContent=totalKm;}
+function updateWeekCompletion(wid){if(!wid)return;const wk=PLAN_DATA[parseInt(wid.replace('wk',''))-1];if(!wk)return;const all=[];wk.days.forEach(d=>{((planState[wid]&&planState[wid][d.d])||d.sessions.map(s=>s.id)).forEach(sid=>{const s=SESSION_MAP[sid];if(s&&s.t!=='rest')all.push(sid);});});const total=all.length,done=all.filter(s=>completionState[s]==='done').length;const el=document.getElementById('compl-'+wid);if(!el)return;el.textContent=done>0?`${done}/${total}`:'';el.className='week-compl'+(done===total&&total>0?' all-done':'');updateWeekProgress(wid);if(window.updateHeaderOrient)window.updateHeaderOrient();}
+
+let _sheetSid='';
+window.openSheet=function(sid){
+  _sheetSid=sid;const s=SESSION_MAP[sid];if(!s)return;const meta=TYPE_META[s.t]||TYPE_META.easy;
+  const badge=document.getElementById('sheetBadge');
+  badge.innerHTML=`<div class="sheet-dot" style="background:${meta.dotColor}"></div><span style="color:${meta.badgeText}">${meta.label}</span>`;
+  badge.style.cssText=`background:${meta.badgeColor};padding:3px 10px;border-radius:12px;display:inline-flex;align-items:center;gap:6px;font-size:0.72rem;font-weight:700;text-transform:uppercase;letter-spacing:0.05em`;
+  document.getElementById('sheetTitle').textContent=s.title;document.getElementById('sheetMeta').textContent=s.sub||'';
+  let html='';(s.steps||[]).forEach(step=>{const ci=step.indexOf(':'),k=step.substring(0,ci),txt=step.substring(ci+1),km=STEP_KIND[k]||STEP_KIND.n;html+=`<div class="step-item"><div class="step-bar ${km.barClass}"></div><div class="sc-info">${km.label?`<div class="step-kind ${km.barClass}">${km.label}</div>`:''}<div class="step-text">${txt}</div></div></div>`;});
+  if(s.note)html+=`<div class="sheet-note">${s.note}</div>`;
+  document.getElementById('sheetBody').innerHTML=html;
+  // Run detail: only when this session is done AND has a linked Strava activity.
+  // Without Strava set up, stravaActivityMap is empty, so this never fires and
+  // the sheet just shows the plan, exactly as before. No error either way.
+  var oldDetail=document.getElementById('runDetailBox');if(oldDetail)oldDetail.remove();
+  var activityId=stravaActivityMap[sid];
+  if(completionState[sid]==='done'&&activityId){
+    var box=document.createElement('div');box.id='runDetailBox';box.className='run-detail';
+    box.innerHTML='<div class="run-detail-loading">Loading run data…</div>';
+    document.getElementById('sheetBody').appendChild(box);
+    renderActivityDetail(activityId,box);
+  }
+  const delBtn=document.getElementById('sheetDelete');if(delBtn)delBtn.style.display=sid.startsWith('custom-')?'block':'none';
+  document.getElementById('sheetOverlay').classList.add('visible');document.getElementById('bottomSheet').classList.add('visible');
+};
+window.closeSheet=function(){document.getElementById('sheetOverlay').classList.remove('visible');document.getElementById('bottomSheet').classList.remove('visible');};
+// ── Read THIS plan's HR zones straight off the page ──
+// The plan already lists its zones in the Paces tab, so nothing needs setting up
+// anywhere else: generate a plan for a different athlete and their own bands,
+// names and boundaries come through automatically. Prefers a structured
+// window.HR_ZONES if a future plan provides one, otherwise reads the markup.
+function getPlanHrZones(){
+  if(Array.isArray(window.HR_ZONES)&&window.HR_ZONES.length)return window.HR_ZONES;
+  var rows=document.querySelectorAll('.zone-row');
+  if(!rows.length)return null;
+  var out=[];
+  rows.forEach(function(row){
+    var numEl=row.querySelector('.zone-num'),nameEl=row.querySelector('.zone-name-text'),bpmEl=row.querySelector('.zone-bpm');
+    if(!numEl||!bpmEl)return;
+    var key=numEl.textContent.trim(),label=bpmEl.textContent.trim(),min=null,max=null;
+    var lt=label.match(/^<\s*(\d+)/),gt=label.match(/^>\s*(\d+)/),rng=label.match(/(\d+)\s*[\u2013\u2014-]\s*(\d+)/);
+    if(lt){min=0;max=parseInt(lt[1],10)-1;}
+    else if(gt){min=parseInt(gt[1],10)+1;max=999;}
+    else if(rng){min=parseInt(rng[1],10);max=parseInt(rng[2],10);}
+    else return;
+    out.push({key:(/^\d+$/.test(key)?'Z'+key:key),name:nameEl?nameEl.textContent.trim():key,range:label,min:min,max:max});
+  });
+  return out.length?out:null;
+}
+// Bucket the raw seconds-per-bpm histogram into whatever zones this plan defines.
+function bucketHrZones(hist,zones){
+  if(!hist||!hist.length||!zones||!zones.length)return null;
+  var secs=zones.map(function(){return 0;}),total=0;
+  for(var bpm=1;bpm<hist.length;bpm++){
+    var s=hist[bpm];
+    if(!s)continue;
+    total+=s;
+    for(var z=0;z<zones.length;z++){
+      if(bpm>=zones[z].min&&bpm<=zones[z].max){secs[z]+=s;break;}
+    }
+  }
+  if(!total)return null;
+  return zones.map(function(z,i){
+    return {key:z.key,name:z.name,range:z.range,seconds:secs[i],pct:Math.round(secs[i]/total*1000)/10};
+  });
+}
+// ── Crosshair line, drawn at whatever point is currently active ──
+var runChartCrosshair={
+  id:'runChartCrosshair',
+  afterDatasetsDraw:function(chart){
+    var act=chart.getActiveElements();
+    if(!act||!act.length)return;
+    var x=act[0].element.x,area=chart.chartArea,ctx=chart.ctx;
+    ctx.save();ctx.beginPath();ctx.moveTo(x,area.top);ctx.lineTo(x,area.bottom);
+    ctx.lineWidth=1;ctx.strokeStyle='rgba(230,237,243,0.45)';ctx.stroke();ctx.restore();
+  }
+};
+// ── Touch scrubbing (Strava-style) ──
+// Hover tooltips need a precise pointer, which is no good on a phone. This lets
+// you touch anywhere on a chart and drag sideways, and the readout follows your
+// finger regardless of how high or low you're touching. A vertical drag is left
+// alone so the sheet still scrolls normally. All charts share the same x-axis
+// sampling, so scrubbing one moves the crosshair on all of them together.
+function attachChartScrub(charts){
+  if(!charts||!charts.length)return;
+  function indexAt(chart,canvas,clientX){
+    var meta=chart.getDatasetMeta(0);
+    if(!meta||!meta.data||!meta.data.length)return null;
+    var x=clientX-canvas.getBoundingClientRect().left;
+    var best=0,bestD=Infinity;
+    for(var i=0;i<meta.data.length;i++){
+      var d=Math.abs(meta.data[i].x-x);
+      if(d<bestD){bestD=d;best=i;}
+    }
+    return best;
+  }
+  function showAll(idx){
+    charts.forEach(function(c){
+      var meta=c.chart.getDatasetMeta(0);
+      if(!meta||!meta.data||idx>=meta.data.length)return;
+      c.chart.setActiveElements([{datasetIndex:0,index:idx}]);
+      if(c.chart.tooltip)c.chart.tooltip.setActiveElements([{datasetIndex:0,index:idx}],{x:0,y:0});
+      c.chart.update('none');
+    });
+  }
+  function clearAll(){
+    charts.forEach(function(c){
+      c.chart.setActiveElements([]);
+      if(c.chart.tooltip)c.chart.tooltip.setActiveElements([],{x:0,y:0});
+      c.chart.update('none');
+    });
+  }
+  charts.forEach(function(c){
+    var startX=0,startY=0,mode=null; // null = not yet decided, then 'scrub' or 'scroll'
+    c.canvas.addEventListener('touchstart',function(e){
+      var t=e.touches[0];startX=t.clientX;startY=t.clientY;mode=null;
+    },{passive:true});
+    c.canvas.addEventListener('touchmove',function(e){
+      var t=e.touches[0];
+      if(mode===null){
+        var dx=Math.abs(t.clientX-startX),dy=Math.abs(t.clientY-startY);
+        if(dx<4&&dy<4)return;            // movement too small to judge intent yet
+        mode=(dx>dy)?'scrub':'scroll';   // sideways = scrub, up/down = let the page scroll
+      }
+      if(mode!=='scrub')return;
+      e.preventDefault();                // only blocks page scroll during an actual scrub
+      var idx=indexAt(c.chart,c.canvas,t.clientX);
+      if(idx!=null)showAll(idx);
+    },{passive:false});
+    function end(){if(mode==='scrub')clearAll();mode=null;}
+    c.canvas.addEventListener('touchend',end);
+    c.canvas.addEventListener('touchcancel',end);
+  });
+}
+async function renderActivityDetail(activityId,container){
+  try{
+    const res=await fetch('/.netlify/functions/get-activity?id='+activityId);
+    if(!res.ok)throw new Error('fetch failed');
+    const data=await res.json();
+    let html='<div class="run-map" id="runMap"></div>';
+    if(data.splits&&data.splits.length){
+      html+='<table class="run-splits"><tr><th>Lap</th><th>Dist</th><th>Time</th><th>Pace</th><th>Avg HR</th></tr>';
+      data.splits.forEach(function(l){
+        const km=(l.distanceM/1000).toFixed(2);
+        const mm=Math.floor(l.movingTimeS/60),ss=String(l.movingTimeS%60).padStart(2,'0');
+        var paceStr='–';
+        if(l.paceSecPerKm){var pm=Math.floor(l.paceSecPerKm/60),ps=String(l.paceSecPerKm%60).padStart(2,'0');paceStr=pm+':'+ps+' /km';}
+        html+='<tr><td>'+l.lap+'</td><td>'+km+'km</td><td>'+mm+':'+ss+'</td><td>'+paceStr+'</td><td>'+(l.avgHr||'–')+'</td></tr>';
+      });
+      html+='</table>';
+    }
+    // chart canvases (only if we actually have the data)
+    if(data.hr&&data.hr.length){html+='<div class="run-chart-label">Heart rate (bpm)</div><div class="run-chart-wrap"><canvas id="hrChart"></canvas></div>';}
+    if(data.pace&&data.pace.length){html+='<div class="run-chart-label">Pace (min/km)</div><div class="run-chart-wrap"><canvas id="paceChart"></canvas></div>';}
+    if(data.elevation&&data.elevation.some(function(v){return v!=null;})){html+='<div class="run-chart-label">Elevation (m)</div><div class="run-chart-wrap"><canvas id="elevChart"></canvas></div>';}
+    if(data.cadence&&data.cadence.some(function(v){return v!=null;})){html+='<div class="run-chart-label">Cadence (spm)</div><div class="run-chart-wrap"><canvas id="cadChart"></canvas></div>';}
+    var zoneRows=bucketHrZones(data.hrHistogram,getPlanHrZones());
+    if(zoneRows&&zoneRows.length){
+      html+='<div class="run-chart-label">Time in heart rate zones</div><table class="run-zones">';
+      var znColors={R:'#8b949e',AE:'#58a6ff',AP:'#3fb950',T:'#d29922',ANE:'#f0883e',ANP:'#f85149'};
+      var znPalette=['#8b949e','#58a6ff','#3fb950','#d29922','#f0883e','#f85149','#a371f7'];
+      zoneRows.forEach(function(z,i){
+        var mins=Math.floor(z.seconds/60),ss=String(z.seconds%60).padStart(2,'0');
+        var col=znColors[z.key]||znPalette[i%znPalette.length];
+        html+='<tr><td class="zn-key" style="color:'+col+'">'+z.key+'</td>'
+            +'<td class="zn-range">'+z.range+'</td>'
+            +'<td class="zn-bar-cell"><div class="zn-bar-track"><div class="zn-bar-fill" style="width:'+z.pct+'%;background:'+col+'"></div></div></td>'
+            +'<td class="zn-pct">'+z.pct+'%</td>'
+            +'<td class="zn-pct" style="color:var(--dim)">'+mins+':'+ss+'</td></tr>';
+      });
+      html+='</table>';
+    }
+    container.innerHTML=html;
+    if(!document.body.contains(container))return; // sheet closed/reopened mid-fetch; abort quietly
+    // ── map (guarded: if Leaflet failed to load, skip it, don't kill the rest) ──
+    if(data.map&&data.map.length&&typeof L!=='undefined'){
+      try{
+        const mapEl=container.querySelector('#runMap');
+        if(mapEl){
+          const map=L.map(mapEl,{zoomControl:false,attributionControl:false}).setView(data.map[0],14);
+          L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+          const line=L.polyline(data.map,{color:'#f0883e',weight:3}).addTo(map);
+          map.fitBounds(line.getBounds(),{padding:[12,12]});
+        }
+      }catch(mapErr){console.error('[runDetail] map failed',mapErr);}
+    }
+    // shared x-axis labels: distance in km (fall back to sample index if missing)
+    const xLabels=(data.distKm&&data.distKm.length)?data.distKm:(data.hr||data.pace||[]).map(function(_,i){return i;});
+    const baseOpts={responsive:true,maintainAspectRatio:false,animation:false,
+      interaction:{mode:'index',intersect:false},
+      plugins:{legend:{display:false},tooltip:{enabled:true,mode:'index',intersect:false}},
+      elements:{point:{radius:0,hoverRadius:4}},
+      scales:{x:{display:true,ticks:{color:'#7d8590',maxTicksLimit:6,font:{size:9},callback:function(v){return xLabels[v]!=null?xLabels[v]+'k':'';}},grid:{display:false}},
+              y:{ticks:{color:'#7d8590',font:{size:9}},grid:{color:'rgba(255,255,255,0.05)'}}}};
+    const runCharts=[]; // collected so touch-scrub can drive them together
+    // ── HR chart (guarded on Chart being present) ──
+    if(data.hr&&data.hr.length&&typeof Chart!=='undefined'){
+      try{
+        const el=container.querySelector('#hrChart');
+        if(el)runCharts.push({canvas:el,chart:new Chart(el,{type:'line',data:{labels:xLabels,datasets:[{data:data.hr,borderColor:'#f85149',borderWidth:1.5,fill:true,backgroundColor:'rgba(248,81,73,0.08)',tension:0.3}]},options:baseOpts,plugins:[runChartCrosshair]})});
+      }catch(hrErr){console.error('[runDetail] hr chart failed',hrErr);}
+    }
+    // ── pace chart (y reversed: faster = higher, shown as m:ss) ──
+    if(data.pace&&data.pace.length&&typeof Chart!=='undefined'){
+      try{
+        const el=container.querySelector('#paceChart');
+        if(el){
+          const paceOpts=JSON.parse(JSON.stringify(baseOpts));
+          paceOpts.scales.y.reverse=true;
+          paceOpts.scales.x.ticks.callback=function(v){return xLabels[v]!=null?xLabels[v]+'k':'';};
+          paceOpts.scales.y.ticks.callback=function(v){const m=Math.floor(v/60),s=String(Math.round(v%60)).padStart(2,'0');return m+':'+s;};
+          paceOpts.plugins.tooltip={callbacks:{label:function(ctx){const v=ctx.parsed.y;if(v==null)return '';const m=Math.floor(v/60),s=String(Math.round(v%60)).padStart(2,'0');return m+':'+s+'/km';}}};
+          runCharts.push({canvas:el,chart:new Chart(el,{type:'line',data:{labels:xLabels,datasets:[{data:data.pace,borderColor:'#58a6ff',borderWidth:1.5,fill:false,tension:0.3,spanGaps:true}]},options:paceOpts,plugins:[runChartCrosshair]})});
+        }
+      }catch(paceErr){console.error('[runDetail] pace chart failed',paceErr);}
+    }
+    // ── elevation chart (filled area) ──
+    if(data.elevation&&data.elevation.some(function(v){return v!=null;})&&typeof Chart!=='undefined'){
+      try{
+        const el=container.querySelector('#elevChart');
+        if(el)runCharts.push({canvas:el,chart:new Chart(el,{type:'line',data:{labels:xLabels,datasets:[{data:data.elevation,borderColor:'#8b949e',borderWidth:1.5,fill:true,backgroundColor:'rgba(139,148,158,0.15)',tension:0.3,spanGaps:true}]},options:baseOpts,plugins:[runChartCrosshair]})});
+      }catch(elevErr){console.error('[runDetail] elevation chart failed',elevErr);}
+    }
+    // ── cadence chart ──
+    if(data.cadence&&data.cadence.some(function(v){return v!=null;})&&typeof Chart!=='undefined'){
+      try{
+        const el=container.querySelector('#cadChart');
+        if(el)runCharts.push({canvas:el,chart:new Chart(el,{type:'line',data:{labels:xLabels,datasets:[{data:data.cadence,borderColor:'#a371f7',borderWidth:1.5,fill:false,tension:0.3,spanGaps:true}]},options:baseOpts,plugins:[runChartCrosshair]})});
+      }catch(cadErr){console.error('[runDetail] cadence chart failed',cadErr);}
+    }
+    // ── wire up Strava-style touch scrubbing across all of them ──
+    try{attachChartScrub(runCharts);}catch(scrubErr){console.error('[runDetail] scrub setup failed',scrubErr);}
+  }catch(e){
+    container.innerHTML='<div class="run-detail-loading">Couldn\'t load run data.</div>';
+    console.error('[runDetail]',e);
+  }
+}
+
+window.eaDeleteSession=function(){var sid=_sheetSid;closeSheet();if(!sid||!sid.startsWith('custom-'))return;var card=document.querySelector('.session-card[data-session-id="'+sid+'"]');var wid=card?card.dataset.week:null;Object.keys(planState).forEach(function(w){Object.keys(planState[w]).forEach(function(d){planState[w][d]=planState[w][d].filter(function(x){return x!==sid;});});});delete SESSION_MAP[sid];delete CUSTOM_SESSIONS[sid];delete completionState[sid];if(wid)reRenderWeekBody(wid);markDirty();};
+window.switchTab=function(name,btn){document.querySelectorAll('.panel').forEach(p=>p.classList.remove('active'));document.querySelectorAll('.tab-btn').forEach(b=>b.classList.remove('active'));document.getElementById('panel-'+name).classList.add('active');btn.classList.add('active');};
+window.switchStrength=function(tab,btn){document.querySelectorAll('.str-panel').forEach(p=>p.classList.remove('active'));document.querySelectorAll('.str-tab').forEach(b=>{b.classList.remove('active-a');b.classList.remove('active-b');});document.getElementById('str-'+tab).classList.add('active');btn.classList.add('active-'+tab);};
+window.switchNotes=function(sec,btn){document.querySelectorAll('.notes-section').forEach(s=>s.classList.remove('active'));document.querySelectorAll('.notes-sub-btn').forEach(b=>b.classList.remove('active'));document.getElementById('notes-'+sec).classList.add('active');btn.classList.add('active');};
+window.saveState=async function(){const btn=document.getElementById('saveBtn');btn.textContent='Saving...';btn.disabled=true;try{if(window.fbSave)await window.fbSave({planState,completionState,customSessions:CUSTOM_SESSIONS,sessionOverrides:SESSION_OVERRIDES,ts:Date.now()});btn.textContent='Saved ✓';btn.style.borderColor='var(--base)';btn.style.color='var(--base)';setTimeout(()=>{btn.textContent='Save changes';btn.style.borderColor='';btn.style.color='';btn.disabled=false;document.getElementById('saveBarEl').classList.add('hidden');},1800);}catch(e){btn.textContent='Error, try again';btn.disabled=false;console.error(e);}};
+function boot(){renderPlanForPhase('base');let fbApplied=false;async function applyFB(){if(fbApplied)return;fbApplied=true;try{if(!window.fbLoad)return;const data=await window.fbLoad();if(data){if(data.planState){Object.keys(data.planState).forEach(function(k){planState[k]=data.planState[k];});}if(data.completionState)completionState=data.completionState;if(data.customSessions){Object.keys(data.customSessions).forEach(function(k){CUSTOM_SESSIONS[k]=data.customSessions[k];SESSION_MAP[k]=data.customSessions[k];});}if(data.sessionOverrides){Object.keys(data.sessionOverrides).forEach(function(k){SESSION_OVERRIDES[k]=data.sessionOverrides[k];var sv=SESSION_MAP[k];if(sv){sv.title=data.sessionOverrides[k].title;if(data.sessionOverrides[k].sub!==undefined)sv.sub=data.sessionOverrides[k].sub;}});}if(data.strava_completed_dates&&Array.isArray(data.strava_completed_dates)){const dateMap=buildDateSessionMap();data.strava_completed_dates.forEach(function(date){(dateMap[date]||[]).forEach(function(sid){if(!(sid in completionState))completionState[sid]='done';/* key-absence check: an explicit null is a manual uncheck and must survive reloads */});});}if(data.strava_activity_ids){const dateMap2=buildDateSessionMap();Object.keys(data.strava_activity_ids).forEach(function(date){(dateMap2[date]||[]).forEach(function(sid){stravaActivityMap[sid]=data.strava_activity_ids[date];});});}renderPlanForPhase(currentPhase);}}catch(e){console.log('Firebase load skipped:',e);}}window.addEventListener('firebaseReady',applyFB);if(window.fbLoad)applyFB();/* load saved state directly: firebaseReady fires during parse, before this listener attaches, so the event alone is missed. Keep this direct call. */}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else boot();
+
+// ← ATHLETE DATA: replace race datetime
+function phaseDisplay(p){return !p?'\u2014':p.indexOf('base')>-1?'Base':p.indexOf('threshold')>-1?'Threshold':p==='specific'?'Specific':p==='taper'?'Taper':p==='race-wk'?'Race Week':'\u2014';}
+function updateHeaderOrient(){try{
+  var pos=getPlanPosition(),idx=pos.weekIdx,wk=PLAN_DATA[idx];if(!wk)return;
+  var wid='wk'+(idx+1),prog=getWeekRunProgress(wid),col='rgb('+(PHASE_RGB[wk.phase]||'240,136,62')+')';
+  var wkEl=document.getElementById('hdrWeek');if(wkEl){wkEl.textContent='Week '+wk.n;wkEl.style.color=col;}
+  var phEl=document.getElementById('hdrPhase');if(phEl)phEl.textContent='of '+PLAN_DATA.length+' \u00b7 '+phaseDisplay(wk.phase);
+  var dEl=document.getElementById('hdrKmDone');if(dEl){dEl.textContent=Math.round(prog.doneKm);dEl.style.color=col;}
+  var tEl=document.getElementById('hdrKmTotal');if(tEl)tEl.textContent=Math.round(prog.totalKm);
+  var fEl=document.getElementById('hdrKmFill');if(fEl){fEl.style.width=Math.min(100,prog.pct)+'%';fEl.style.background=col;}
+}catch(e){}}
+window.updateHeaderOrient=updateHeaderOrient;
+(function(){function tick(){var race=new Date("2027-04-11T09:00:00");/* \u2190 ATHLETE DATA */var now=new Date(),diff=Math.max(0,race-now),days=Math.floor(diff/86400000),g=document.getElementById('cdDays');if(g)g.textContent=days;updateHeaderOrient();}tick();setInterval(tick,60000);})();
+
+// ── EDIT / ADD SESSION FEATURE ─────────────────────────────────────────────
+window.EA_PACES={"T1":"7:02–7:08/km","T2":"6:54–7:00/km","T3":"6:45–6:51/km","T4":"6:37–6:43/km","MP":"6:58–7:04/km"};
+(function(){
+
+// Easy-zone for the session editor: read from this plan's own Paces tab so added/edited
+// easy runs carry the athlete's real easy HR band (COROS AE row, or the numbered row whose
+// description says easy / long runs). Never hardcode a zone here.
+function eaEasyZone(){var z=getPlanHrZones()||[],rows=document.querySelectorAll('.zone-row'),pick=null;
+  for(var i=0;i<z.length;i++){var txt=rows[i]?rows[i].textContent.toLowerCase():'';if(z[i].key==='AE'||/easy/.test(txt)){pick=z[i];break;}}
+  if(!pick&&z.length)pick=z[Math.min(z.length-1,z.length>=6?1:2)];
+  var method=(document.querySelector('.zones-title')||{textContent:''}).textContent.replace(/heart rate zones.*$/i,'').trim();
+  if(!pick)return{label:'Easy effort',short:'easy',sub:'easy, conversational',src:'Conversational effort'};
+  var nm=/^Z\d$/.test(pick.key)?'Zone '+pick.key.slice(1):pick.key;
+  var rng=pick.max>=999?pick.min+'+':pick.min+'\u2013'+pick.max;
+  return{label:nm+' \u00b7 '+rng+' bpm',short:nm,sub:'HR '+rng,src:'From your Paces tab ('+(method||'plan')+' zones)'};}
+var eaMode='',eaStep=1,eaWid='',eaDay='',eaType='',eaTier='T3',eaMpOn=true,eaSid='';
+function getEaPaces(){return window.EA_PACES||{T1:'n/a',T2:'n/a',T3:'n/a',T4:'n/a',MP:'n/a'};/* never fabricate paces — n/a if injection failed */}
+function eaShow(){document.getElementById('ea-ov').classList.add('on');requestAnimationFrame(function(){document.getElementById('ea-sh').classList.add('open');});}
+function eaClose(){document.getElementById('ea-sh').classList.remove('open');document.getElementById('ea-ov').classList.remove('on');}
+window.eaClose=eaClose;
+function eaRender(){
+  var el=document.getElementById('ea-sc');if(!el)return;
+  if(eaMode==='add'&&eaStep===1)el.innerHTML=eaS1();
+  else if(eaMode==='add'&&eaStep===2)el.innerHTML=eaS2();
+  else if(eaMode==='add'&&eaStep===3)el.innerHTML=eaS3();
+  else if(eaMode==='edit-easy')el.innerHTML=eaFmEasy(false);
+  else if(eaMode==='edit-quality')el.innerHTML=eaFmThresh(false);
+  else if(eaMode==='edit-long')el.innerHTML=eaFmLong(false);
+  else if(eaMode==='edit-strength'||eaMode==='edit-rest')el.innerHTML=eaFmReadonly();
+}
+window.eaOpenAdd=function(wid,evt){if(evt)evt.stopPropagation();eaMode='add';eaStep=1;eaWid=wid;eaDay='';eaType='';eaRender();eaShow();};
+window.eaOpenEdit=function(sid,evt){if(evt)evt.stopPropagation();eaSid=sid;var s=SESSION_MAP[sid];if(!s)return;var m={easy:'edit-easy',quality:'edit-quality',long:'edit-long',strength:'edit-strength',race:'edit-strength',rest:'edit-rest'};eaMode=m[s.t]||'edit-easy';eaRender();eaShow();};
+function eaDots(n){return[1,2,3].map(function(i){return'<div class="ea-dot'+(i<n?' on':i===n?' cur':'')+'"></div>';}).join('');}
+function eaHead(n,t,s){return'<div class="ea-head"><div class="ea-steps">'+eaDots(n)+'<span class="ea-slbl">Step '+n+' of 3</span></div><div class="ea-title">'+t+'</div><div class="ea-sub">'+s+'</div></div>';}
+function eaEHead(col,lbl,t,s){return'<div class="ea-head"><div class="ea-steps"><div class="ea-dot on" style="background:'+col+'"></div><span class="ea-slbl" style="color:'+col+'">'+lbl+'</span></div><div class="ea-title">'+t+'</div><div class="ea-sub">'+s+'</div></div>';}
+function eaFoot(lbl,ra,dis){var del=(eaMode!=='add'&&eaSid&&eaSid.startsWith('custom-'))?'<button class="ea-bs" style="color:var(--race-col);border-color:var(--race-col)" onclick="eaRemoveCustom()">Remove</button>':'';return'<div class="ea-foot">'+del+'<button class="ea-bs" onclick="eaClose()">Cancel</button><button class="ea-bp" onclick="'+ra+'"'+(dis?' disabled':'')+'>'+lbl+'</button></div>';}
+function eaS1(){
+  var wk=PLAN_DATA[parseInt(eaWid.replace('wk',''))-1];
+  var days=wk?wk.days.map(function(d){return d.d;}):[['Mon','Tue','Wed','Thu','Fri','Sat']];
+  var pills=days.map(function(d){return'<button class="ea-dp'+(eaDay===d?' sel':'')+'" onclick="eaPickDay(\''+d+'\')">'+d+'</button>';}).join('');
+  return eaHead(1,'Which day?','Choose the day to add to')+'<div class="ea-body"><div class="ea-fl">Days in this week</div><div class="ea-dg">'+pills+'</div></div>'+eaFoot('Next','eaGoStep(2)',!eaDay);
+}
+window.eaPickDay=function(d){eaDay=d;eaRender();};
+function eaS2(){
+  var tcs=[{id:'easy',c:'var(--easy-col)',n:'Easy run',d:'Easy zone · distance-based'},{id:'quality',c:'var(--quality-col)',n:'Quality session',d:'Threshold · reps + pace'},{id:'long',c:'var(--longrun-col)',n:'Long run',d:'Easy or with MP block'}];
+  var sm={easy:'sel-e',quality:'sel-q',long:'sel-l'};var cm={easy:'ea-tc-e',quality:'ea-tc-q',long:'ea-tc-l'};
+  var cards=tcs.map(function(t){var sel=eaType===t.id?(sm[t.id]||''):'';return'<div class="ea-tc '+cm[t.id]+' '+sel+'" onclick="eaPickType(\''+t.id+'\')"><div class="ea-tci" style="color:'+t.c+'">●</div><div><div class="ea-tn">'+t.n+'</div><div class="ea-td">'+t.d+'</div></div></div>';}).join('');
+  return eaHead(2,'Session type','Adding to '+eaDay)+'<div class="ea-body"><button class="ea-bbk" onclick="eaGoStep(1)">← Back</button>'+cards+'</div>'+eaFoot('Next','eaGoStep(3)',!eaType);
+}
+window.eaPickType=function(t){eaType=t;eaRender();};
+function eaS3(){if(eaType==='easy')return eaFmEasy(true);if(eaType==='quality')return eaFmThresh(true);return eaFmLong(true);}
+function eaFmEasy(isAdd){
+  var h=isAdd?eaHead(3,'Easy run',eaDay+' · '+eaEasyZone().short):eaEHead('var(--easy-col)','Easy run · editing','Easy Run','Adjust distance');
+  var bk=isAdd?'<button class="ea-bbk" onclick="eaGoStep(2)">← Back</button>':'';
+  var rs=isAdd?'':'<div class="ea-rlnk" onclick="eaResetSession()">Reset to original</div>';
+  var s=isAdd?null:SESSION_MAP[eaSid];var defKm=s&&s.title?(s.title.match(/(\d+)km/)||[,'8'])[1]:'8';
+  return h+'<div class="ea-body">'+bk+'<div class="ea-sec"><div class="ea-sh2"><div class="ea-bar" style="background:var(--easy-col)"></div><div class="ea-sl">Distance</div></div><div class="ea-frow"><input class="ea-fi" style="width:72px" id="ea-km" value="'+defKm+'"><span class="ea-flbl">km</span></div></div><div class="ea-sec"><div class="ea-sh2"><div class="ea-bar" style="background:var(--easy-col)"></div><div class="ea-sl">Heart rate zone</div></div><span style="font-size:0.85rem;color:var(--easy-col);font-weight:600">'+eaEasyZone().label+'</span><div style="font-size:0.72rem;color:var(--dim);margin-top:3px">'+eaEasyZone().src+'</div></div><div class="ea-sec"><div class="ea-sh2"><div class="ea-bar" style="background:var(--border)"></div><div class="ea-sl">Note (optional)</div></div><textarea class="ea-fi" style="width:100%;height:52px;text-align:left;resize:none;font-size:0.78rem" id="ea-note" placeholder="Add a coaching note...">'+(s&&s.note?s.note:'')+'</textarea></div>'+rs+'</div>'+eaFoot(isAdd?'Add session':'Save','eaSave(\'easy\')',false);
+}
+function eaFmThresh(isAdd){
+  var P=getEaPaces();
+  var h=isAdd?eaHead(3,'Threshold session',eaDay+' · pace pre-filled'):eaEHead('var(--quality-col)','Threshold · editing','Threshold '+eaTier,'Adjust reps or pace');
+  var bk=isAdd?'<button class="ea-bbk" onclick="eaGoStep(2)">← Back</button>':'';
+  var rs=isAdd?'':'<div class="ea-rlnk" onclick="eaResetSession()">Reset to original</div>';
+  var s=isAdd?null:SESSION_MAP[eaSid];
+  var _rx=s&&s.sub?s.sub.match(/(\d+)\s*[\xd7x]\s*(\d+)\s*min/i):null,_cont=s&&s.sub?s.sub.match(/(\d+)\s*min\s*continuous/i):null;
+  var defReps=_rx?_rx[1]:_cont?'1':'3';
+  var defDur=_rx?_rx[2]:_cont?_cont[1]:'8';
+  var tpills=['T1','T2','T3','T4'].map(function(t){return'<button class="ea-tp'+(eaTier===t?' sel':'')+'" onclick="eaPickTier(this,\''+t+'\')">'+t+' \xb7 '+(P[t]||'')+'</button>';}).join('');
+  return h+'<div class="ea-body">'+bk+'<div style="margin-bottom:10px"><div class="ea-fl">Threshold tier</div><div class="ea-tiers">'+tpills+'</div></div><div class="ea-sec"><div class="ea-sh2"><div class="ea-bar" style="background:var(--easy-col)"></div><div class="ea-sl">Warm-up</div></div><div class="ea-frow"><input class="ea-fi" style="width:60px" value="2"><span class="ea-flbl">km easy</span></div></div><div class="ea-sec"><div class="ea-sh2"><div class="ea-bar" style="background:var(--quality-col)"></div><div class="ea-sl">Training reps</div></div><div class="ea-rg"><div class="ea-rc"><div class="ea-rl">Reps</div><input class="ea-fi" id="ea-reps" value="'+defReps+'"></div><div class="ea-rc"><div class="ea-rl">Duration (min)</div><input class="ea-fi" id="ea-dur" value="'+defDur+'"></div><div class="ea-rc"><div class="ea-rl">Pace</div><input class="ea-pi" id="ea-pace" value="'+(P[eaTier]||'4:10/km')+'"></div></div><div class="ea-pn">\u26a1 Pre-filled from plan '+eaTier+' target</div></div><div class="ea-sec"><div class="ea-sh2"><div class="ea-bar" style="background:var(--quality-col);opacity:.5"></div><div class="ea-sl">Recovery</div></div><div class="ea-frow"><input class="ea-fi" style="width:60px" value="90"><span class="ea-flbl">sec jog between reps</span></div></div><div class="ea-sec"><div class="ea-sh2"><div class="ea-bar" style="background:var(--easy-col);opacity:.7"></div><div class="ea-sl">Cool-down</div></div><div class="ea-frow"><input class="ea-fi" style="width:60px" value="2"><span class="ea-flbl">km easy</span></div></div>'+rs+'</div>'+eaFoot(isAdd?'Add session':'Save','eaSave(\'threshold\')',false);
+}
+function eaFmLong(isAdd){
+  var P=getEaPaces();
+  var h=isAdd?eaHead(3,'Long run',eaDay+' \xb7 easy or with MP block'):eaEHead('var(--longrun-col)','Long run \xb7 editing','Long Run','Adjust distances or MP');
+  var bk=isAdd?'<button class="ea-bbk" onclick="eaGoStep(2)">\u2190 Back</button>':'';
+  var rs=isAdd?'':'<div class="ea-rlnk" onclick="eaResetSession()">Reset to original</div>';
+  var on=eaMpOn;
+  return h+'<div class="ea-body">'+bk+'<div class="ea-sec"><div class="ea-sh2"><div class="ea-bar" style="background:var(--easy-col)"></div><div class="ea-sl">Easy portion</div></div><div class="ea-frow"><input class="ea-fi" style="width:60px" id="ea-easy" value="'+(isAdd?10:13)+'"><span class="ea-flbl">km \xb7 '+eaEasyZone().short+'</span></div></div><div class="ea-sec"><div class="ea-sh2"><div class="ea-bar" style="background:var(--longrun-col)"></div><div class="ea-sl">Marathon pace block</div></div><div class="ea-mtr"><span style="font-size:0.85rem">Include MP block</span><div class="ea-ttrk'+(on?'':' off')+'" id="ea-mp-t" onclick="eaToggleMp()"><div class="ea-tknb"></div></div></div><div class="ea-mpf" id="ea-mp-f" style="display:'+(on?'block':'none')+'"><div class="ea-rg" style="grid-template-columns:1fr 1fr;margin-bottom:4px"><div class="ea-rc"><div class="ea-rl">MP distance</div><input class="ea-fi" id="ea-mp-km" value="'+(isAdd?4:6)+'"></div><div class="ea-rc"><div class="ea-rl">Target pace</div><input class="ea-pi" id="ea-mp-pace" value="'+(P.MP||P['MP-A']||'4:30/km')+'"></div></div><div class="ea-pn">\u26a1 Pre-filled from Goal A pace</div></div></div>'+rs+'</div>'+eaFoot(isAdd?'Add session':'Save','eaSave(\'long\')',false);
+}
+function eaFmReadonly(){var s=SESSION_MAP[eaSid];var t=s?s.t:'strength';return eaEHead(t==='strength'?'var(--strength-col)':'var(--dim)',t+' session','Strength session','Edit exercises in the Strength tab')+'<div class="ea-body" style="color:var(--dim);font-size:0.85rem;line-height:1.6">Gym sessions use the shared Strength A/B layout. Change exercises in the Strength tab, updates apply across all weeks.</div><div class="ea-foot"><button class="ea-bp" onclick="eaClose()">Got it</button></div>';}
+window.eaPickTier=function(btn,t){eaTier=t;document.querySelectorAll('.ea-tp').forEach(function(e){e.classList.remove('sel');});btn.classList.add('sel');var p=document.getElementById('ea-pace');var pn=document.querySelector('.ea-pn');var P=getEaPaces();if(p)p.value=P[t]||t;if(pn)pn.innerHTML='\u26a1 Pre-filled from plan '+t+' target';};
+window.eaToggleMp=function(){eaMpOn=!eaMpOn;var tr=document.getElementById('ea-mp-t');var f=document.getElementById('ea-mp-f');if(tr)tr.className='ea-ttrk'+(eaMpOn?'':' off');if(f)f.style.display=eaMpOn?'block':'none';};
+window.eaGoStep=function(n){eaStep=n;eaRender();};
+window.eaSave=function(type){if(eaMode==='add'){eaInsertCard(type);}else{eaUpdateCard(type);}eaClose();};
+window.eaRemoveCustom=function(){var sid=eaSid;if(!sid||!sid.startsWith('custom-'))return;if(!confirm('Remove this session?'))return;eaClose();_sheetSid=sid;eaDeleteSession();};
+window.eaResetSession=function(){var s=SESSION_MAP[eaSid];if(!s)return eaClose();var ov=SESSION_OVERRIDES[eaSid];if(ov&&ov.orig){s.title=ov.orig.title;s.sub=ov.orig.sub;delete SESSION_OVERRIDES[eaSid];}var card=document.querySelector('.session-card[data-session-id="'+eaSid+'"]');if(card&&card.dataset.week)reRenderWeekBody(card.dataset.week);markDirty();eaClose();};
+function eaInsertCard(type){
+  if(!eaDay||!eaWid)return;
+  var dayRows=document.querySelectorAll('.week-body[data-week="'+eaWid+'"] .day-row');
+  var targetSlot=null;
+  dayRows.forEach(function(row){var lbl=row.querySelector('.day-label');if(lbl&&lbl.textContent.trim()===eaDay)targetSlot=row.querySelector('.session-slot');});
+  if(!targetSlot)return;
+  var newId='custom-'+Date.now();
+  var title,sub,badge,cls,newSteps;
+  if(type==='easy'){var km=(document.getElementById('ea-km')||{value:'8'}).value;title='Easy Run \xb7 '+km+'km';sub=eaEasyZone().sub;badge='E';cls='easy';newSteps=['r:'+km+'km easy, '+eaEasyZone().sub];}
+  else if(type==='threshold'){var reps=(document.getElementById('ea-reps')||{value:'3'}).value;var dur=(document.getElementById('ea-dur')||{value:'8'}).value;var pace=(document.getElementById('ea-pace')||{value:'4:10/km'}).value;title='Threshold '+eaTier;sub=reps+'\xd7'+dur+'min @ '+pace;badge=eaTier;cls='quality';newSteps=['w:2km warm-up easy','s:'+reps+' \xd7 '+dur+'min @ '+pace+' \xb7 90s jog recovery','c:2km cool-down'];}
+  else{var easy=(document.getElementById('ea-easy')||{value:'10'}).value;var mpkm=(document.getElementById('ea-mp-km')||{value:'4'}).value;var mppace=(document.getElementById('ea-mp-pace')||{value:'4:30/km'}).value;var total=eaMpOn?parseInt(easy)+parseInt(mpkm):parseInt(easy);title='Long Run \xb7 '+total+'km';sub=eaMpOn?easy+'km easy + '+mpkm+'km @ '+mppace:easy+'km easy';badge='LR';cls='long';newSteps=eaMpOn?['r:'+easy+'km easy, '+eaEasyZone().sub,'s:'+mpkm+'km at MP '+mppace]:['r:'+easy+'km easy, '+eaEasyZone().sub];}
+  SESSION_MAP[newId]={id:newId,t:cls,title:title,sub:sub,steps:newSteps,note:''};
+  CUSTOM_SESSIONS[newId]=SESSION_MAP[newId];
+  if(!planState[eaWid])planState[eaWid]={};
+  if(!planState[eaWid][eaDay])planState[eaWid][eaDay]=[];
+  planState[eaWid][eaDay]=realIds(planState[eaWid][eaDay]);
+  planState[eaWid][eaDay].push(newId);
+  reRenderWeekBody(eaWid);
+  markDirty();
+}
+function eaUpdateCard(type){
+  var sv=SESSION_MAP[eaSid];if(!sv)return;
+  var card=document.querySelector('.session-card[data-session-id="'+eaSid+'"]');
+  var wid=card?card.dataset.week:null;
+  if(!eaSid.startsWith('custom-')&&!SESSION_OVERRIDES[eaSid])SESSION_OVERRIDES[eaSid]={orig:{title:sv.title,sub:sv.sub}};
+  var nt=sv.title,nsub=sv.sub;
+  if(type==='easy'){var km=(document.getElementById('ea-km')||{value:'13'}).value;nt='Easy Run \xb7 '+km+'km';nsub=eaEasyZone().sub;}
+  else if(type==='threshold'){var reps=(document.getElementById('ea-reps')||{value:'4'}).value;var dur=(document.getElementById('ea-dur')||{value:'8'}).value;var pace=(document.getElementById('ea-pace')||{value:'4:10/km'}).value;if(!(parseInt(reps)>0&&parseInt(dur)>0)){alert('Reps and duration must both be above 0. Nothing saved.');return;}nt='Threshold '+eaTier;nsub=reps+'\xd7'+dur+'min @ '+pace;}
+  else if(type==='long'){var easy=(document.getElementById('ea-easy')||{value:'13'}).value;var mpkm=(document.getElementById('ea-mp-km')||{value:'6'}).value;var mppace=(document.getElementById('ea-mp-pace')||{value:'4:30/km'}).value;var total=eaMpOn?parseInt(easy)+parseInt(mpkm):parseInt(easy);nt='Long Run \xb7 '+total+'km';nsub=eaMpOn?easy+'km easy + '+mpkm+'km @ '+mppace:easy+'km easy';}
+  sv.title=nt;sv.sub=nsub;
+  if(!eaSid.startsWith('custom-')){SESSION_OVERRIDES[eaSid].title=nt;SESSION_OVERRIDES[eaSid].sub=nsub;}
+  if(wid)reRenderWeekBody(wid);
+  markDirty();
+}
+})();
+// ── END EDIT / ADD SESSION FEATURE ─────────────────────────────────────────
+
+</script>
+<div class="ea-ov" id="ea-ov" onclick="eaClose()"></div>
+<div class="ea-sh" id="ea-sh"><div class="ea-hdl"></div><div id="ea-sc" style="display:flex;flex-direction:column;flex:1;overflow:hidden;min-height:0"></div></div>
+
+<script>
+//  TODAY TAB (added) – live daily home view
+// ══════════════════════════════════════════════════
+var PHASE_NAME_MAP={'base':'Base','deload-base':'Base','threshold-ph':'Threshold','deload-threshold':'Threshold','specific':'Specific','taper':'Taper','race-wk':'Race'};
+var T_PRIO={quality:0,race:1,long:2,easy:3,strength:4};
+var T_BADGE={easy:'E',quality:'Q',long:'LR',strength:'ST',rest:'·',race:'!'};
+var T_ORDER=['MON','TUE','WED','THU','FRI','SAT','SUN'];
+var T_BARCOL={w:'var(--easy-col)',c:'var(--easy-col)',r:'var(--easy-col)',s:'var(--quality-col)',e:'var(--strength-col)',n:'var(--border)'};
+
+function getPlanPosition(){
+  var today=new Date();today.setHours(12,0,0,0);
+  var firstStart=new Date(DATES[0][0]+'T00:00:00');
+  var lastEnd=new Date(DATES[DATES.length-1][1]+'T23:59:59');
+  if(today<firstStart){var days=Math.ceil((firstStart-today)/86400000);return {status:'pre',weekIdx:0,dayLabel:'MON',daysToStart:days};}
+  if(today>lastEnd){return {status:'post',weekIdx:DATES.length-1,dayLabel:'SUN',daysToStart:0};}
+  for(var i=0;i<DATES.length;i++){var s=new Date(DATES[i][0]+'T00:00:00'),e=new Date(DATES[i][1]+'T23:59:59');if(today>=s&&today<=e){var off=Math.floor((today-new Date(DATES[i][0]+'T12:00:00'))/86400000);return {status:'during',weekIdx:i,dayLabel:T_ORDER[Math.max(0,Math.min(6,off))],daysToStart:0};}}
+  return {status:'during',weekIdx:0,dayLabel:'MON',daysToStart:0};
+}
+function tDaySids(wid,dl,dayObj){return (planState[wid]&&planState[wid][dl])||(dayObj?dayObj.sessions.map(function(s){return s.id;}):[]);}
+function tSortReal(arr){return arr.slice().sort(function(a,b){return (T_PRIO[a.t]==null?9:T_PRIO[a.t])-(T_PRIO[b.t]==null?9:T_PRIO[b.t]);});}
+function findNextSession(startWeek,startDayIdx){
+  for(var wi=startWeek; wi<PLAN_DATA.length; wi++){
+    var wk=PLAN_DATA[wi], wid='wk'+(wi+1), di0=(wi===startWeek)?startDayIdx+1:0;
+    for(var di=di0; di<T_ORDER.length; di++){
+      var dl=T_ORDER[di], dayObj=wk.days.find(function(d){return d.d===dl;}); if(!dayObj)continue;
+      var real=tDaySids(wid,dl,dayObj).map(function(id){return SESSION_MAP[id];}).filter(function(s){return s&&s.t!=='rest';});
+      if(real.length){real=tSortReal(real);return {wi:wi,di:di,sid:real[0].id,sess:real[0]};}
+    }
+  }
+  return null;
+}
+function tStepHtml(steps){
+  var html='';
+  (steps||[]).forEach(function(step){
+    var ci=step.indexOf(':'),k=step.substring(0,ci),txt=step.substring(ci+1);
+    var km=STEP_KIND[k]||STEP_KIND.n, col=T_BARCOL[k]||'var(--border)';
+    html+='<div class="thero-step"><div class="bar" style="background:'+col+'"></div><div style="flex:1">'+(km.label?'<div class="kind" style="color:'+col+'">'+km.label+'</div>':'')+'<div class="txt">'+txt+'</div></div></div>';
+  });
+  return html;
+}
+function tHero(sess,banner){
+  var meta=TYPE_META[sess.t]||TYPE_META.easy, done=completionState[sess.id]==='done';
+  var btnBg=done?'rgba(63,185,80,0.12)':'rgba(240,136,62,0.14)', btnCol=done?'var(--base)':'var(--quality-col)', btnTxt=done?'\u2713  Completed':'Mark complete';
+  return '<div class="thero" style="border-left-color:'+meta.dotColor+';opacity:'+(done?0.72:1)+'">'
+    +(banner?'<div style="background:rgba(88,166,255,0.08);border-bottom:1px solid var(--border);padding:11px 16px;font-size:0.8rem;color:var(--easy-col);font-weight:600">'+banner+'</div>':'')
+    +'<div style="padding:16px 16px 4px"><div class="thero-pill" style="background:'+meta.badgeColor+';color:'+meta.badgeText+'"><span class="dot" style="background:'+meta.dotColor+'"></span>'+meta.label+'</div>'
+    +'<div class="thero-title" style="text-decoration:'+(done?'line-through':'none')+';text-decoration-color:rgba(63,185,80,.5)">'+sess.title+'</div>'
+    +(sess.sub?'<div class="thero-sub">'+sess.sub+'</div>':'')+'</div>'
+    +'<div style="padding:0 16px 4px">'+tStepHtml(sess.steps)+'</div>'
+    +(sess.note?'<div class="thero-note" style="background:rgba(88,166,255,0.06);border:1px solid rgba(88,166,255,0.15);border-left:3px solid var(--easy-col);color:#9aa4af">'+sess.note+'</div>':'')
+    +'<button class="thero-btn" style="background:'+btnBg+';color:'+btnCol+'" onclick="tToggle(\''+sess.id+'\',event)">'+btnTxt+'</button></div>';
+}
+function tSec(sess){
+  var meta=TYPE_META[sess.t]||TYPE_META.easy, done=completionState[sess.id]==='done';
+  return '<div class="tsec-card" style="border-left-color:'+meta.dotColor+';opacity:'+(done?0.6:1)+'" onclick="openSheet(\''+sess.id+'\')">'
+    +'<div class="sc-badge" style="background:'+meta.badgeColor+';color:'+meta.badgeText+'">'+(T_BADGE[sess.t]||'·')+'</div>'
+    +'<div class="sc-info"><div class="sc-title" style="'+(done?'text-decoration:line-through;text-decoration-color:rgba(63,185,80,.5)':'')+'">'+sess.title+'</div>'+(sess.sub?'<div class="sc-sub">'+sess.sub+'</div>':'')+'</div>'
+    +'<button class="completion-btn'+(done?' done':'')+'" onclick="tToggle(\''+sess.id+'\',event)">'+(done?'\u2713':'')+'</button></div>';
+}
+function tToggle(sid,e){if(e&&e.stopPropagation)e.stopPropagation();window.toggleCompletion(sid,e||{stopPropagation:function(){}});renderToday();}
+window.tToggle=tToggle;
+
+function renderToday(){
+  var panel=document.getElementById('panel-today'); if(!panel)return;
+  var pos=getPlanPosition();
+  var now=new Date();
+  var dayName=now.toLocaleDateString('en-GB',{weekday:'long'});
+  var dateLine=now.toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric'});
+  var curIdx=pos.weekIdx, wid='wk'+(curIdx+1), wk=PLAN_DATA[curIdx];
+  // phase bar + context
+  var names=VOL_DATA.map(function(w){return PHASE_NAME_MAP[w.phase]||w.phase;});
+  var curName=names[curIdx];
+  var st=curIdx; while(st>0&&names[st-1]===curName)st--; var en=curIdx; while(en<names.length-1&&names[en+1]===curName)en++;
+  var wkInPhase=curIdx-st+1, phaseLen=en-st+1;
+  var segHtml=VOL_DATA.map(function(w,i){var rgb=PHASE_RGB[w.phase]||'139,148,158',isCur=i===curIdx,past=i<curIdx;var bg=(past||isCur)?'rgb('+rgb+')':'rgba('+rgb+',0.22)';return '<div class="tphase-seg" title="Week '+(i+1)+'" style="height:'+(isCur?'28px':'20px')+';background:'+bg+';outline:'+(isCur?'2px solid rgb('+rgb+')':'none')+'"></div>';}).join('');
+  var phaseRgb=PHASE_RGB[VOL_DATA[curIdx].phase]||'139,148,158';
+  var tphaseCard='<div class="tphase-card"><div class="tphase-head"><div><div class="tphase-wk">Week '+(curIdx+1)+' of '+PLAN_DATA.length+'</div><div class="tphase-name" style="color:rgb('+phaseRgb+')">'+curName+' phase</div></div><div class="tphase-sub">'+curName+' block · week '+wkInPhase+' of '+phaseLen+'</div></div><div class="tphase-bar">'+segHtml+'</div><div class="tphase-legend"><span>Base</span><span>Threshold</span><span>Specific</span><span>Taper</span></div></div>';
+  // today sessions
+  var dayObj=wk.days.find(function(d){return d.d===pos.dayLabel;});
+  var real=tDaySids(wid,pos.dayLabel,dayObj).map(function(id){return SESSION_MAP[id];}).filter(function(s){return s&&s.t!=='rest';});
+  real=tSortReal(real);
+  var primary=real[0], secondary=real.slice(1);
+  var heroLabel='Today', statusNote='', banner='';
+  if(pos.status==='pre'){heroLabel='Your first session';statusNote=' · plan starts in '+pos.daysToStart+' days';banner='Plan starts '+new Date(DATES[0][0]+'T12:00:00').toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'})+' · '+pos.daysToStart+' days to go';}
+  else if(pos.status==='post'){heroLabel='Plan complete';}
+  var heroHtml;
+  if(pos.status==='post'){heroHtml='<div class="thero" style="border-left-color:var(--race-col);padding:20px 16px"><div class="thero-title">Plan complete</div><div class="thero-sub" style="margin-bottom:0">'+PLAN_DATA.length+' weeks done. However race day went – that was a serious block of work.</div></div>';}
+  else if(!primary){heroHtml='<div class="thero" style="border-left-color:var(--border);padding:20px 16px"><div class="thero-title">Rest day</div><div class="thero-sub" style="margin-bottom:0">Full recovery – nothing scheduled. Recovery is where the adaptation happens.</div></div>';}
+  else{heroHtml=tHero(primary,banner);}
+  var secHtml=(primary&&secondary.length)?('<div class="tlabel" style="margin-top:-4px">Also '+(pos.status==='pre'?'on day one':'today')+'</div>'+secondary.map(tSec).join('')+'<div style="height:6px"></div>'):'';
+  // week strip
+  var stripHtml=wk.days.map(function(d){
+    var dreal=tDaySids(wid,d.d,d).map(function(id){return SESSION_MAP[id];}).filter(function(s){return s&&s.t!=='rest';});
+    var dprim=tSortReal(dreal)[0];
+    var allDone=dreal.length>0&&dreal.every(function(s){return completionState[s.id]==='done';});
+    var isToday=(pos.status==='during'&&d.d===pos.dayLabel), isRest=dreal.length===0;
+    var meta=dprim?TYPE_META[dprim.t]:null;
+    var dotBg,dotCol,dotBorder,dotText;
+    if(allDone){dotBg='rgba(63,185,80,0.18)';dotCol='var(--base)';dotBorder='var(--base)';dotText='\u2713';}
+    else if(isRest){dotBg='transparent';dotCol='var(--dim)';dotBorder='var(--border)';dotText='·';}
+    else{dotBg=meta.badgeColor;dotCol=meta.badgeText;dotBorder=meta.dotColor;dotText=T_BADGE[dprim.t]||'·';}
+    var tapSid=dprim?dprim.id:(tDaySids(wid,d.d,d)[0]||'');
+    return '<div class="tstrip-day" style="background:'+(isToday?'rgba(240,136,62,0.08)':'transparent')+';border-color:'+(isToday?'rgba(240,136,62,0.4)':'transparent')+'" '+(tapSid?'onclick="openSheet(\''+tapSid+'\')"':'')+'><div class="tstrip-lbl" style="color:'+(isToday?'var(--quality-col)':'var(--dim)')+'">'+d.d.substring(0,1)+'</div><div class="tstrip-dot" style="background:'+dotBg+';color:'+dotCol+';border-color:'+dotBorder+'">'+dotText+'</div></div>';
+  }).join('');
+  // week km progress
+  var prog=getWeekRunProgress(wid);
+  var fill=prog.pct===100?'var(--base)':prog.pct>=50?'var(--specific)':prog.pct>0?'var(--quality-col)':'var(--dim)';
+  var progHtml='<div class="twk-prog"><div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px"><div style="font-size:0.82rem;font-weight:600"><span style="font-family:var(--display);font-weight:900;font-size:1.15rem;color:'+fill+'">'+prog.doneKm+'</span> <span style="color:var(--dim)">of '+prog.totalKm+' km run</span></div><div style="font-size:0.82rem;font-weight:700;color:'+fill+'">'+prog.pct+'%</div></div><div style="height:6px;background:var(--border);border-radius:4px;overflow:hidden"><div style="height:100%;border-radius:4px;transition:width .5s cubic-bezier(.34,1.2,.64,1),background-color .3s;width:'+prog.pct+'%;background:'+fill+'"></div></div></div>';
+  // up next
+  var startDayIdx=(pos.status==='pre')?-1:T_ORDER.indexOf(pos.dayLabel);
+  var nx=findNextSession(curIdx,startDayIdx);
+  var nextHtml='';
+  if(nx){var nm=TYPE_META[nx.sess.t], nb=T_BADGE[nx.sess.t]||'·', dShort=T_ORDER[nx.di].charAt(0)+T_ORDER[nx.di].substring(1).toLowerCase(), when=(nx.wi===curIdx)?dShort:('Wk'+(nx.wi+1)+' · '+dShort);
+    nextHtml='<div class="tlabel">Up next</div><div class="tnext" style="border-left-color:'+nm.dotColor+'" onclick="openSheet(\''+nx.sid+'\')"><div class="sc-badge" style="background:'+nm.badgeColor+';color:'+nm.badgeText+'">'+nb+'</div><div style="flex:1;min-width:0"><div style="font-size:0.88rem;font-weight:600">'+nx.sess.title+'</div>'+(nx.sess.sub?'<div style="font-size:0.76rem;color:var(--dim);margin-top:1px">'+nx.sess.sub+'</div>':'')+'</div><div style="font-size:0.74rem;color:var(--dim);font-weight:600">'+when+'</div></div>';}
+  // assemble
+  panel.innerHTML='<div class="today-top"><div><div class="today-day">'+dayName+'</div><div class="today-date">'+dateLine+statusNote+'</div></div></div>'
+    +tphaseCard
+    +'<div class="tlabel">'+heroLabel+'</div>'+heroHtml+secHtml
+    +'<div style="display:flex;align-items:baseline;justify-content:space-between;margin:0 2px 12px"><div class="tlabel" style="margin:0">This week <span style="color:#484f58;letter-spacing:0;text-transform:none;font-weight:500">· tap a day</span></div><div style="font-size:0.74rem;color:var(--dim)"><span style="font-family:var(--display);font-weight:900;font-size:0.95rem;color:var(--text)">'+prog.totalKm+'</span> km planned</div></div>'
+    +'<div class="tstrip">'+stripHtml+'</div>'
+    +progHtml
+    +nextHtml;
+}
+window.renderToday=renderToday;
+(function(){var _o=window.switchTab;window.switchTab=function(name,btn){_o(name,btn);var ex=document.getElementById('masthead-extra');if(ex)ex.style.display=(name==='today')?'none':'block';if(name==='today')renderToday();};})();
+renderToday();
+window.addEventListener('firebaseReady',function(){setTimeout(renderToday,500);});
+setTimeout(renderToday,1400);
+</script>
+
+<script>
+if('serviceWorker' in navigator){
+  window.addEventListener('load',()=>{
+    navigator.serviceWorker.register('/sw.js')
+      .then(r=>console.log('SW registered:',r.scope))
+      .catch(e=>console.log('SW failed:',e));
+  });
+}
+</script>
+</body>
+</html>
